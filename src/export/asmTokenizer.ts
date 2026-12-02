@@ -191,6 +191,35 @@ function quotedEnd(src: string, i: number): { end: number; closed: boolean } {
   return { end: src.length, closed: false };
 }
 
+// For the last line measured: whether the number of unescaped ' from each position
+// to the end of the line is even. Worked out once per line, so a line full of quotes
+// isn't recounted for every quote (which was very slow).
+let quoteLine = { src: "", start: -1, end: -1, even: new Uint8Array(0) };
+
+/** Whether the unescaped ' from i to the end of its line (a backslash skips the next character) number an even count. */
+function quotesToLineEndAreEven(src: string, i: number): boolean {
+  if (!(quoteLine.src === src && i >= quoteLine.start && i < quoteLine.end)) {
+    const nl = src.indexOf("\n", i);
+    const end = nl === -1 ? src.length : nl;
+    const start = src.lastIndexOf("\n", i - 1) + 1;
+    // even[k - start] = 1 when the count from k is even; even[end - start] (nothing left) is even.
+    const even = new Uint8Array(end - start + 2);
+    even[end - start] = 1;
+    even[end - start + 1] = 1;
+    for (let k = end - 1; k >= start; k--) {
+      if (src[k] === "\\" && k + 1 < src.length && src[k + 1] !== "\n") {
+        even[k - start] = even[k + 2 - start]!;
+      } else if (src[k] === "'") {
+        even[k - start] = even[k + 1 - start]! ^ 1;
+      } else {
+        even[k - start] = even[k + 1 - start]!;
+      }
+    }
+    quoteLine = { src, start, end, even };
+  }
+  return quoteLine.even[i - quoteLine.start] === 1;
+}
+
 /**
  * End of a single-quoted piece whose opening ' is at i. It never reads past the end of the line.
  * GNU as writes one character with no closing quote ('a, '\n), and NASM writes longer
@@ -199,19 +228,7 @@ function quotedEnd(src: string, i: number): { end: number; closed: boolean } {
  * (or one backslash escape) with an optional closing ' right after it.
  */
 function singleQuoteEnd(src: string, i: number): number {
-  let quotes = 0;
-  let k = i;
-  while (k < src.length && src[k] !== "\n") {
-    if (src[k] === "\\" && k + 1 < src.length && src[k + 1] !== "\n") {
-      k += 2;
-      continue;
-    }
-    if (src[k] === "'") {
-      quotes++;
-    }
-    k++;
-  }
-  if (quotes % 2 === 0) {
+  if (quotesToLineEndAreEven(src, i)) {
     return quotedEnd(src, i).end;
   }
   let j = i + 1;

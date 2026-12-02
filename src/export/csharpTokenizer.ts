@@ -147,6 +147,13 @@ function numberEnd(src: string, i: number): number {
  * closing brace), where the closing brace is, and where the closing braces
  * end, or undefined if the hole never closes.
  */
+/**
+ * How far one interpolation hole may reach. A hole that hasn't closed by then is left as string text,
+ * so a file of endless unclosed or nested holes can't make an export very slow or run out of stack.
+ * Real holes are a few dozen characters.
+ */
+const MAX_HOLE_LENGTH = 2000;
+
 function holeEnd(
   src: string,
   from: number,
@@ -154,16 +161,17 @@ function holeEnd(
   singleLine: boolean,
   limit: number,
 ): { codeEnd: number; close: number; closeEnd: number } | undefined {
+  const stop = Math.min(limit, from + MAX_HOLE_LENGTH);
   let depth = 0;
   let codeEnd = -1;
   let j = from;
-  while (j < limit) {
+  while (j < stop) {
     const ch = src[j]!;
     if (ch === "\n" && singleLine) {
       return undefined;
     }
     if (codeEnd === -1 && (ch === '"' || ch === "'")) {
-      j = quotedEnd(src, j, limit);
+      j = quotedEnd(src, j, stop);
       continue;
     }
     if (ch === "(" || ch === "[" || ch === "{") {
@@ -234,6 +242,23 @@ export function tokenizeCSharp(source: string): TokenLine[] {
   // Inside an attribute's [...]: how many brackets are open, and whether the next name is an attribute name.
   let attribute: { depth: number; expectName: boolean } | undefined;
   let attributeJustClosed = false;
+
+  // The end of the last run of $ signs measured. Every $ in a run ends at the same
+  // place, so a long $$$$ run is counted once instead of once per $ (which was very slow).
+  let dollarRunStart = -1;
+  let dollarRunEnd = -1;
+  const dollarsEnd = (k: number): number => {
+    if (k > dollarRunStart && k < dollarRunEnd) {
+      return dollarRunEnd;
+    }
+    let j = k;
+    while (source[j] === "$") {
+      j++;
+    }
+    dollarRunStart = k;
+    dollarRunEnd = j;
+    return j;
+  };
 
   const wordAt = (i: number): string => source.slice(i, identEnd(source, i));
 
@@ -471,16 +496,19 @@ export function tokenizeCSharp(source: string): TokenLine[] {
       }
 
       if (ch === "$" || ch === "@") {
+        // Read the $ signs and at most one @ before a possible string ($"", @"", $@"", @$"", $$"""...).
         let j = i;
         let dollars = 0;
         let verbatim = false;
         while (source[j] === "$" || (source[j] === "@" && !verbatim)) {
           if (source[j] === "$") {
-            dollars++;
+            const runEnd = dollarsEnd(j);
+            dollars += runEnd - j;
+            j = runEnd;
           } else {
             verbatim = true;
+            j++;
           }
-          j++;
         }
         if (source[j] === '"' && j < end) {
           const stop = stringLiteral(i, j, verbatim, dollars, end);

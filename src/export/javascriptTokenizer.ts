@@ -39,6 +39,13 @@ export interface JavaScriptOptions {
   jsx?: boolean;
 }
 
+/**
+ * How deep template ${...}, JSX {...} and JSX tags may nest inside each other. Past this,
+ * the rest of the file is left uncoloured, so absurdly deep nesting (thousands of levels)
+ * can't overflow the call stack and stop the export. Real code nests a handful of levels.
+ */
+const MAX_NESTING = 500;
+
 const KEYWORDS = new Set([
   "async", "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete",
   "do", "else", "export", "extends", "false", "finally", "for", "function", "if", "import", "in", "instanceof",
@@ -197,6 +204,7 @@ export function tokenizeJavaScript(source: string, options: JavaScriptOptions = 
   const typescript = options.typescript === true;
   const jsx = options.jsx === true;
 
+  let nesting = 0; // how many template ${...}, JSX {...} and JSX tags are open right now (see MAX_NESTING)
   let regexAllowed = true; // whether a "/" (or a JSX "<") here would start a regex (or a tag), see the top of the file
   let afterDot = false; // whether the last token was "." or "?.", so the next word is a property name
   let inImport = false; // inside an import or export statement, where `as` is a keyword
@@ -322,7 +330,7 @@ export function tokenizeJavaScript(source: string, options: JavaScriptOptions = 
    * Colours the JSX element whose "<" is at `start`: its tag and attributes, then
    * (unless it ends with "/>") its children up to the matching end tag. Returns where it ends.
    */
-  const jsxElement = (start: number): number => {
+  const jsxElementBody = (start: number): number => {
     const nameEnd = jsxNameEnd(start + 1);
     push("plain", start, start + 1);
     push("keyword", start + 1, nameEnd);
@@ -425,7 +433,7 @@ export function tokenizeJavaScript(source: string, options: JavaScriptOptions = 
    * Colours code from `start`. Inside a template's ${...} or a JSX {...} (`inSubstitution`),
    * it stops at the "}" that closes it and returns that index; otherwise it runs to the end.
    */
-  const scan = (start: number, inSubstitution: boolean): number => {
+  const scanBody = (start: number, inSubstitution: boolean): number => {
     let i = start;
     let depth = 0; // how many { are open, so the "}" of an object inside ${...} doesn't end it
 
@@ -599,6 +607,31 @@ export function tokenizeJavaScript(source: string, options: JavaScriptOptions = 
     }
     return n;
   };
+
+  /**
+   * Runs `body` one nesting level deeper. Past MAX_NESTING, the rest of the file from
+   * `start` is left plain and the end of the file is returned, which every open level
+   * already treats as "never closes".
+   */
+  const deeper = (start: number, body: () => number): number => {
+    if (nesting >= MAX_NESTING) {
+      push("plain", start, n);
+      return n;
+    }
+    nesting++;
+    try {
+      return body();
+    } finally {
+      nesting--;
+    }
+  };
+
+  /** Colours code from `start` (see scanBody). The code inside ${...} or JSX {...} counts as one nesting level. */
+  const scan = (start: number, inSubstitution: boolean): number =>
+    inSubstitution ? deeper(start, () => scanBody(start, true)) : scanBody(start, false);
+
+  /** Colours the JSX element that opens at `start` (see jsxElementBody). Each element counts as one nesting level. */
+  const jsxElement = (start: number): number => deeper(start, () => jsxElementBody(start));
 
   scan(0, false);
   return builder.lines();

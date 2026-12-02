@@ -6,7 +6,14 @@
 // prefixes (r, b, f, ...), f-strings (the code inside {...} is coloured as
 // code), @decorators and the soft keywords match, case and type.
 
-import { TokenBuilder, type TokenKind, type TokenLine } from "./tokens";
+import { NestingTooDeep, TokenBuilder, type TokenKind, type TokenLine } from "./tokens";
+
+/**
+ * How deep f-strings may nest inside each other's {...} fields. Past this, the rest of the file is
+ * left uncoloured, so absurdly deep nesting (thousands of levels) can't run out of stack.
+ * Real code nests a level or two.
+ */
+const MAX_NESTING = 500;
 
 const KEYWORDS = new Set([
   "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def",
@@ -84,18 +91,25 @@ function stringEnd(src: string, i: number, limit: number): number {
  * Returns where the expression ends (at a "!r" conversion, a ":" format spec or
  * the closing brace) and where the closing brace is, or undefined if the field never closes.
  */
+/**
+ * How far one f-string field may reach. A field that hasn't closed by then is left as string text,
+ * so a file of endless unclosed fields can't make an export very slow. Real fields are a few dozen characters.
+ */
+const MAX_FIELD_LENGTH = 2000;
+
 function fieldEnd(src: string, open: number, singleLine: boolean, limit: number): { exprEnd: number; close: number } | undefined {
+  const stop = Math.min(limit, open + 1 + MAX_FIELD_LENGTH);
   let depth = 0;
   let exprEnd = -1;
   let j = open + 1;
-  while (j < limit) {
+  while (j < stop) {
     const ch = src[j]!;
     if (ch === "\n" && singleLine) {
       return undefined;
     }
     if (exprEnd === -1) {
       if (ch === '"' || ch === "'") {
-        j = stringEnd(src, j, limit);
+        j = stringEnd(src, j, stop);
         continue;
       }
       if (ch === "(" || ch === "[" || ch === "{") {
@@ -171,7 +185,7 @@ export function tokenizePython(source: string): TokenLine[] {
    * Colours an f-string that starts at `start` (its prefix letters) with its opening quote at `quoteAt`.
    * The text is a string; the code inside each {...} is coloured as code. Returns where the string ends.
    */
-  const fString = (start: number, quoteAt: number, limit: number, raw: boolean): number => {
+  const fStringBody = (start: number, quoteAt: number, limit: number, raw: boolean): number => {
     const length = quoteLength(source, quoteAt);
     const closing = source[quoteAt]!.repeat(length);
     let textStart = start;
@@ -212,6 +226,19 @@ export function tokenizePython(source: string): TokenLine[] {
     const end = Math.min(j, limit);
     push("string", textStart, end);
     return end;
+  };
+
+  let nesting = 0; // how many f-strings are open inside each other right now (see MAX_NESTING)
+  const fString = (start: number, quoteAt: number, limit: number, raw: boolean): number => {
+    if (nesting >= MAX_NESTING) {
+      throw new NestingTooDeep();
+    }
+    nesting++;
+    try {
+      return fStringBody(start, quoteAt, limit, raw);
+    } finally {
+      nesting--;
+    }
   };
 
   /** Colours source[start..end). `topLevel` is false for the code inside an f-string field. */
@@ -315,6 +342,13 @@ export function tokenizePython(source: string): TokenLine[] {
     }
   };
 
-  scan(0, n, true);
+  try {
+    scan(0, n, true);
+  } catch (error) {
+    if (!(error instanceof NestingTooDeep)) {
+      throw error;
+    }
+    push("plain", builder.covered, n); // nested too deep (see MAX_NESTING): the rest stays uncoloured
+  }
   return builder.lines();
 }

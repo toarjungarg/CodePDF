@@ -122,6 +122,9 @@ function stringEnd(src: string, i: number, backslashEscapes = false): number {
   return src.length;
 }
 
+/** The last [ whose search found no closing ], and where that search stopped. */
+let failedBracket = { src: "", from: -1, stop: -1 };
+
 /**
  * End of a quoted name: "..." or `...` (the quote doubled is a quote inside),
  * or [...] for T-SQL (]] is a ] inside). A name never spans lines, so if there
@@ -131,10 +134,16 @@ function stringEnd(src: string, i: number, backslashEscapes = false): number {
 function quotedNameEnd(src: string, i: number): number {
   const open = src[i]!;
   const close = open === "[" ? "]" : open;
+  // A [ inside a search that already failed fails too (its search is the tail of that one),
+  // so a line full of [ isn't searched again for every [ (which was very slow).
+  if (open === "[" && failedBracket.src === src && i > failedBracket.from && i < failedBracket.stop) {
+    return -1;
+  }
   let j = i + 1;
   while (j < src.length && src[j] !== "\n") {
     // A [ followed by a quote or comma is an array like ARRAY['a', 'b'], not a T-SQL name.
     if (open === "[" && (src[j] === "'" || src[j] === ",")) {
+      failedBracket = { src, from: i, stop: j };
       return -1;
     }
     if (src[j] === close) {
@@ -145,6 +154,9 @@ function quotedNameEnd(src: string, i: number): number {
       return j + 1;
     }
     j++;
+  }
+  if (open === "[") {
+    failedBracket = { src, from: i, stop: j };
   }
   return -1;
 }

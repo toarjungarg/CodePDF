@@ -278,9 +278,13 @@ export function tokenizeR(source: string): TokenLine[] {
 
     // %in%, %%, %>% and so on are one operator. It has to close on the same line.
     if (ch === "%") {
-      const close = source.indexOf("%", i + 1);
-      const nl = source.indexOf("\n", i);
-      const end = close !== -1 && (nl === -1 || close < nl) ? close + 1 : i + 1;
+      // Stop at the closing % or the line break, whichever comes first (searching for both to
+      // the end of a long line for every % was very slow).
+      let close = i + 1;
+      while (close < n && source[close] !== "%" && source[close] !== "\n") {
+        close++;
+      }
+      const end = source[close] === "%" ? close + 1 : i + 1;
       code("plain", i, end);
       i = end;
       continue;

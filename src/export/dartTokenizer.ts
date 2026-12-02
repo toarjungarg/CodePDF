@@ -18,7 +18,7 @@
 //   - A name that starts with a capital letter (after any leading _) and has a
 //     lowercase letter is coloured as a type (String, List, _Counter).
 
-import { TokenBuilder, type TokenKind, type TokenLine } from "./tokens";
+import { NestingTooDeep, TokenBuilder, type TokenKind, type TokenLine } from "./tokens";
 
 /** Reserved words: always keywords. */
 const RESERVED = new Set([
@@ -109,9 +109,18 @@ function looksLikeType(word: string): boolean {
 }
 
 /** The index of the next newline at or after i, or `limit`. */
+// The last line break lineEnd found (src.length if there was none), and where that search started.
+// Any i between the two has the same next line break, so a long line isn't searched again for
+// every string on it (which was very slow).
+let lastLineBreak = { src: "", from: -1, at: -1 };
+
 function lineEnd(src: string, i: number, limit: number): number {
-  const nl = src.indexOf("\n", i);
-  return nl === -1 || nl > limit ? limit : nl;
+  if (!(lastLineBreak.src === src && i >= lastLineBreak.from && i <= lastLineBreak.at)) {
+    const found = src.indexOf("\n", i);
+    lastLineBreak = { src, from: i, at: found === -1 ? src.length : found };
+  }
+  const nl = lastLineBreak.at;
+  return nl === src.length || nl > limit ? limit : nl;
 }
 
 /**
@@ -209,8 +218,52 @@ function stringParts(src: string, i: number, limit: number, raw: boolean): { end
  * never closes before `limit`. Strings inside are skipped, so a "}" in them
  * doesn't count.
  */
+/**
+ * How deep strings may nest inside each other's ${...} holes. Past this, the rest of the file is
+ * left uncoloured, so absurdly deep nesting (thousands of levels) can't run out of stack.
+ * Real code nests a level or two.
+ */
+const MAX_NESTING = 500;
+let holeNesting = 0; // how many holeCloseScan calls are running inside each other right now
+
+// Answers holeCloseScan already worked out for the current source, by start and limit. A failed hole
+// makes the text after it get read again, which used to repeat the same searches over and over
+// (exponentially slow for deeply nested strings).
+let holeMemo = { src: "", answers: new Map<number, number>() };
+
+function holeKey(src: string, from: number, limit: number): number {
+  return from * (src.length + 1) + limit;
+}
+
+/** Stores what holeCloseScan(src, from, limit) would return. */
+function rememberHole(src: string, from: number, limit: number, answer: number): void {
+  holeMemo.answers.set(holeKey(src, from, limit), answer);
+}
+
 function holeClose(src: string, from: number, limit: number): number {
+  if (holeMemo.src !== src) {
+    holeMemo = { src, answers: new Map() };
+  }
+  const key = holeKey(src, from, limit);
+  let answer = holeMemo.answers.get(key);
+  if (answer === undefined) {
+    if (holeNesting >= MAX_NESTING) {
+      throw new NestingTooDeep();
+    }
+    holeNesting++;
+    try {
+      answer = holeCloseScan(src, from, limit);
+    } finally {
+      holeNesting--;
+    }
+    holeMemo.answers.set(key, answer);
+  }
+  return answer;
+}
+
+function holeCloseScan(src: string, from: number, limit: number): number {
   let depth = 0;
+  const opens: number[] = []; // the { still open, innermost last
   let j = from;
   while (j < limit) {
     const ch = src[j]!;
@@ -225,13 +278,19 @@ function holeClose(src: string, from: number, limit: number): number {
     }
     if (ch === "{") {
       depth++;
+      opens.push(j);
     } else if (ch === "}") {
       if (depth === 0) {
         return j;
       }
       depth--;
+      // A search starting just after this { would read the same characters and stop here.
+      rememberHole(src, opens.pop()! + 1, limit, j);
     }
     j++;
+  }
+  for (const at of opens) {
+    rememberHole(src, at + 1, limit, -1); // never closes before the limit
   }
   return -1;
 }
@@ -267,11 +326,53 @@ export function tokenizeDart(source: string): TokenLine[] {
     return source.slice(j, end);
   };
 
-  /** The text on the line before i. */
-  const lineBefore = (i: number): string => source.slice(source.lastIndexOf("\n", i - 1) + 1, i);
+  // Facts about the current line, worked out once per line. (Copying the text before
+  // each word instead made a very long line very slow.)
+  let line = { start: -1, end: -1, firstCode: 0, importEnd: -1, keywordEnd: Infinity, exactEnds: new Set<number>() };
+  const lineAt = (i: number): typeof line => {
+    if (i >= line.start && i <= line.end) {
+      return line;
+    }
+    const start = source.lastIndexOf("\n", i - 1) + 1;
+    const nl = source.indexOf("\n", i);
+    const end = nl === -1 ? n : nl;
+    let firstCode = start;
+    while (firstCode < end && /\s/.test(source[firstCode]!)) {
+      firstCode++;
+    }
+    const text = source.slice(start, end);
+    // Where "import" or "export" ends, if the line starts with one.
+    const importEnd = /^(?:import|export)/.test(source.slice(firstCode, firstCode + 6)) ? firstCode + 6 : -1;
+    // `extension`, `mixin`, `class` or `type` as a whole word: the earliest end, and the
+    // ends of ones that are only whole up to the cut (like "class" in "classes").
+    let keywordEnd = Infinity;
+    const exactEnds = new Set<number>();
+    for (const match of text.matchAll(/\b(?:extension|mixin|class|type)/g)) {
+      const wordEnd = start + match.index + match[0].length;
+      if (wordEnd === end || !/\w/.test(source[wordEnd]!)) {
+        keywordEnd = Math.min(keywordEnd, wordEnd);
+      } else {
+        exactEnds.add(wordEnd);
+      }
+    }
+    line = { start, end, firstCode, importEnd, keywordEnd, exactEnds };
+    return line;
+  };
 
   /** Whether only spaces come before i on its line. */
-  const firstOnLine = (i: number): boolean => lineBefore(i).trim() === "";
+  const firstOnLine = (i: number): boolean => i <= lineAt(i).firstCode;
+
+  /** Whether the line before i starts with `import` or `export` as a whole word. */
+  const importLineBefore = (i: number): boolean => {
+    const { importEnd } = lineAt(i);
+    return importEnd !== -1 && (i === importEnd || (i > importEnd && !/\w/.test(source[importEnd]!)));
+  };
+
+  /** Whether `extension`, `mixin`, `class` or `type` appears as a whole word in the line before i. */
+  const declarationWordBefore = (i: number): boolean => {
+    const facts = lineAt(i);
+    return i >= facts.keywordEnd || facts.exactEnds.has(i);
+  };
 
   /** The first index at or after i that isn't a space or tab. */
   const skipSpace = (i: number): number => {
@@ -300,7 +401,6 @@ export function tokenizeDart(source: string): TokenLine[] {
     const nextWord = wordAfter(end);
     const rest = source.slice(end, end + 200);
     const prev = prevSignificant(start);
-    const before = lineBefore(start);
 
     switch (word) {
       case "get":
@@ -338,10 +438,10 @@ export function tokenizeDart(source: string): TokenLine[] {
       case "show":
       case "hide":
         // Only in an import or export line: `import 'a.dart' show A, B;`.
-        return nextWord && (/^\s*(?:import|export)\b/.test(before) || (prev !== undefined && isQuote(prev.ch))) ? "keyword" : "plain";
+        return nextWord && (importLineBefore(start) || (prev !== undefined && isQuote(prev.ch))) ? "keyword" : "plain";
       case "on":
         // `on FormatException catch (e)`, `mixin M on A`, `extension E on String`.
-        return nextWord && (firstOnLine(start) || prev?.ch === "}" || /\b(?:extension|mixin|class|type)\b/.test(before)) ? "keyword" : "plain";
+        return nextWord && (firstOnLine(start) || prev?.ch === "}" || declarationWordBefore(start)) ? "keyword" : "plain";
       case "await":
       case "yield":
         // An expression follows. `await = 1` or `await;` is just a name.
@@ -516,6 +616,13 @@ export function tokenizeDart(source: string): TokenLine[] {
     }
   };
 
-  scan(0, n);
+  try {
+    scan(0, n);
+  } catch (error) {
+    if (!(error instanceof NestingTooDeep)) {
+      throw error;
+    }
+    push("plain", builder.covered, n); // nested too deep (see MAX_NESTING): the rest stays uncoloured
+  }
   return builder.lines();
 }

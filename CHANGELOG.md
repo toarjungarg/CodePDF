@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.30.1
+- Fixed exports that were very slow, or failed, on some unusual files (very long lines, or strings nested thousands of levels deep).
+
 ## 1.30.0
 - Added Markdown export (`.md`, `.markdown`).
 

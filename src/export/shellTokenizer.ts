@@ -86,6 +86,10 @@ export function tokenizeShell(source: string): TokenLine[] {
   const push = (kind: TokenKind, start: number, end: number): void => builder.push(kind, start, end);
   const n = source.length;
   const pending: PendingHeredoc[] = [];
+  // For ${...}: where the file's last } is, and, for each { a scan has passed, where it closes
+  // (-1 if never). Without these, every ${ searched to the end of the file again (very slow).
+  const lastCloseBrace = source.lastIndexOf("}");
+  const braceEnds = new Map<number, number>();
 
   /** The end of a single-quoted string whose quote is at i. No escapes. Unclosed runs to the end of the file. */
   const singleQuoteEnd = (i: number): number => {
@@ -110,9 +114,15 @@ export function tokenizeShell(source: string): TokenLine[] {
 
   /** The end of a ${...} whose $ is at i (counting nested braces and skipping quoted bits), or -1 if it never closes. */
   const braceEnd = (i: number): number => {
-    if (source.indexOf("}", i + 2) === -1) {
+    if (lastCloseBrace < i + 2) {
       return -1; // no } left anywhere, so don't bother scanning
     }
+    // A scan that passed this { already found where it closes (or that it never does).
+    const known = braceEnds.get(i + 1);
+    if (known !== undefined) {
+      return known;
+    }
+    const opens = [i + 1]; // the { still open, innermost last
     let depth = 1;
     let j = i + 2;
     while (j < n) {
@@ -133,13 +143,18 @@ export function tokenizeShell(source: string): TokenLine[] {
         }
       } else if (ch === "{") {
         depth++;
+        opens.push(j);
       } else if (ch === "}") {
         depth--;
+        braceEnds.set(opens.pop()!, j + 1);
         if (depth === 0) {
           return j + 1;
         }
       }
       j++;
+    }
+    for (const open of opens) {
+      braceEnds.set(open, -1); // never closes
     }
     return -1;
   };

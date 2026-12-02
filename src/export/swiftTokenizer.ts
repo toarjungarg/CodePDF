@@ -23,7 +23,7 @@
 //     Swift names types that way (Int, String, URL, View).
 // Regex literals (/.../ and #/.../#) are not recognised: a "/" is just an operator.
 
-import { TokenBuilder, type TokenKind, type TokenLine } from "./tokens";
+import { NestingTooDeep, TokenBuilder, type TokenKind, type TokenLine } from "./tokens";
 
 /** Words that are always keywords. */
 const HARD_KEYWORDS = new Set([
@@ -124,9 +124,18 @@ function runLength(src: string, i: number, ch: string, limit: number): number {
 }
 
 /** The index of the next newline at or after i, or `limit`. */
+// The last line break lineEnd found (src.length if there was none), and where that search started.
+// Any i between the two has the same next line break, so a long line isn't searched again for
+// every string on it (which was very slow).
+let lastLineBreak = { src: "", from: -1, at: -1 };
+
 function lineEnd(src: string, i: number, limit: number): number {
-  const nl = src.indexOf("\n", i);
-  return nl === -1 || nl > limit ? limit : nl;
+  if (!(lastLineBreak.src === src && i >= lastLineBreak.from && i <= lastLineBreak.at)) {
+    const found = src.indexOf("\n", i);
+    lastLineBreak = { src, from: i, at: found === -1 ? src.length : found };
+  }
+  const nl = lastLineBreak.at;
+  return nl === src.length || nl > limit ? limit : nl;
 }
 
 /** End of a `backtick name` whose backtick is at i. Stops at a newline if it never closes. */
@@ -199,9 +208,19 @@ interface InterpolationPart {
   close: number;
 }
 
+// The last run of # marks measured by stringStartsAt. Every # in a run ends at the
+// same place, so a long #### run is counted once instead of once per # (which was very slow).
+let hashRun = { src: "", limit: -1, start: -1, end: -1 };
+
 /** Whether a string literal (with its # marks, if any) starts at i. */
 function stringStartsAt(src: string, i: number, limit: number): boolean {
-  return src[i + runLength(src, i, "#", limit)] === '"';
+  if (src[i] === "#") {
+    if (!(hashRun.src === src && hashRun.limit === limit && i > hashRun.start && i < hashRun.end)) {
+      hashRun = { src, limit, start: i, end: i + runLength(src, i, "#", limit) };
+    }
+    return src[hashRun.end] === '"';
+  }
+  return src[i] === '"';
 }
 
 /**
@@ -215,7 +234,8 @@ function stringParts(src: string, i: number, limit: number): { end: number; part
   const hashes = runLength(src, i, "#", limit);
   const hashText = "#".repeat(hashes);
   const quoteAt = i + hashes;
-  const multiline = runLength(src, quoteAt, '"', limit) >= 3;
+  // Only the first three quotes matter (counting a whole long run of " each time was very slow).
+  const multiline = quoteAt + 3 <= limit && src.startsWith('"""', quoteAt);
   const closing = (multiline ? '"""' : '"') + hashText;
   let j = quoteAt + (multiline ? 3 : 1);
   while (j < limit) {
@@ -255,8 +275,52 @@ function stringParts(src: string, i: number, limit: number): { end: number; part
  * never closes before `limit`. Strings inside are skipped, so a ")" in them
  * doesn't count.
  */
+/**
+ * How deep strings may nest inside each other's ${...} holes. Past this, the rest of the file is
+ * left uncoloured, so absurdly deep nesting (thousands of levels) can't run out of stack.
+ * Real code nests a level or two.
+ */
+const MAX_NESTING = 500;
+let holeNesting = 0; // how many holeCloseScan calls are running inside each other right now
+
+// Answers holeCloseScan already worked out for the current source, by start and limit. A failed hole
+// makes the text after it get read again, which used to repeat the same searches over and over
+// (exponentially slow for deeply nested strings).
+let holeMemo = { src: "", answers: new Map<number, number>() };
+
+function holeKey(src: string, from: number, limit: number): number {
+  return from * (src.length + 1) + limit;
+}
+
+/** Stores what holeCloseScan(src, from, limit) would return. */
+function rememberHole(src: string, from: number, limit: number, answer: number): void {
+  holeMemo.answers.set(holeKey(src, from, limit), answer);
+}
+
 function holeClose(src: string, from: number, limit: number): number {
+  if (holeMemo.src !== src) {
+    holeMemo = { src, answers: new Map() };
+  }
+  const key = holeKey(src, from, limit);
+  let answer = holeMemo.answers.get(key);
+  if (answer === undefined) {
+    if (holeNesting >= MAX_NESTING) {
+      throw new NestingTooDeep();
+    }
+    holeNesting++;
+    try {
+      answer = holeCloseScan(src, from, limit);
+    } finally {
+      holeNesting--;
+    }
+    holeMemo.answers.set(key, answer);
+  }
+  return answer;
+}
+
+function holeCloseScan(src: string, from: number, limit: number): number {
   let depth = 0;
+  const opens: number[] = []; // the ( still open, innermost last
   let j = from;
   while (j < limit) {
     const ch = src[j]!;
@@ -266,13 +330,19 @@ function holeClose(src: string, from: number, limit: number): number {
     }
     if (ch === "(") {
       depth++;
+      opens.push(j);
     } else if (ch === ")") {
       if (depth === 0) {
         return j;
       }
       depth--;
+      // A search starting just after this ( would read the same characters and stop here.
+      rememberHole(src, opens.pop()! + 1, limit, j);
     }
     j++;
+  }
+  for (const at of opens) {
+    rememberHole(src, at + 1, limit, -1); // never closes before the limit
   }
   return -1;
 }
@@ -535,6 +605,13 @@ export function tokenizeSwift(source: string): TokenLine[] {
     }
   };
 
-  scan(0, n);
+  try {
+    scan(0, n);
+  } catch (error) {
+    if (!(error instanceof NestingTooDeep)) {
+      throw error;
+    }
+    push("plain", builder.covered, n); // nested too deep (see MAX_NESTING): the rest stays uncoloured
+  }
   return builder.lines();
 }

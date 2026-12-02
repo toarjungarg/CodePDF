@@ -16,16 +16,30 @@ export type TokenLine = Token[];
  * Collects the tokens a tokenizer finds, then splits them into lines.
  * Tokens are given as ranges of the source, so no character can be changed.
  */
+/**
+ * Thrown by a tokenizer when strings and their ${...} holes nest absurdly deep (thousands of
+ * levels). The tokenizer catches it and leaves the rest of the file uncoloured, instead of
+ * running out of stack.
+ */
+export class NestingTooDeep extends Error {}
+
 export class TokenBuilder {
   private readonly tokens: Token[] = [];
+  private coveredLength = 0;
 
   constructor(private readonly source: string) {}
+
+  /** How much of the source has been added so far (tokens are added in order, with no gaps). */
+  get covered(): number {
+    return this.coveredLength;
+  }
 
   /** Adds source[start..end) as one token. Neighbours of the same kind are merged. */
   push(kind: TokenKind, start: number, end: number): void {
     if (end <= start) {
       return;
     }
+    this.coveredLength = end;
     const text = this.source.slice(start, end);
     const last = this.tokens[this.tokens.length - 1];
     if (last && last.kind === kind) {
