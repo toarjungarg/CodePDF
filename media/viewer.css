@@ -99,6 +99,22 @@ select {
   width: 180px;
 }
 
+/* The colour button: a small square showing the current background. */
+#backgroundPicker {
+  width: 24px;
+  padding: 2px;
+  cursor: pointer;
+}
+
+#backgroundPicker::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+#backgroundPicker::-webkit-color-swatch {
+  border: none;
+  border-radius: 2px;
+}
+
 button:focus-visible,
 input:focus,
 select:focus,
@@ -112,6 +128,9 @@ select:focus,
   inset: var(--toolbar-height) 0 0 0;
   overflow: auto;
   outline: none;
+  /* The background behind the pages: VS Code's colour on auto, or the light
+     or dark background colour that viewer.ts sets on <body>. */
+  background: var(--codepdf-background, var(--vscode-editor-background));
 }
 
 /* Pages: white paper with a subtle edge, centred, like pdf.js's own viewer. */
@@ -119,19 +138,6 @@ select:focus,
   border: none;
   margin: 12px auto;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
-}
-
-/* Page and text colours (codepdf.viewerTheme and the four colour settings).
-   viewer.ts sets these two values on <body>: the colour a page shows before
-   it's drawn, and the filter that remaps the drawn page onto the chosen
-   colours. Only the page picture is filtered, so find highlights keep their
-   normal colours. Without them, pages look exactly as pdf.js draws them. */
-.pdfViewer .page {
-  --page-bg-color: var(--codepdf-page-colour, rgb(255 255 255));
-}
-
-.pdfViewer .page .canvasWrapper {
-  filter: var(--codepdf-page-filter, none);
 }
 
 .message {

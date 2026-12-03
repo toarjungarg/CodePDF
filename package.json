@@ -2,7 +2,7 @@
   "name": "codepdf",
   "displayName": "CodePDF",
   "description": "View PDFs inside VS Code and export C, C++, Python, CSS, HTML, JavaScript, TypeScript, React, Rust, Java, C#, Go, PHP, SQL, Shell, Kotlin, Swift, Ruby, Dart, Lua, R, MATLAB, Arduino, Verilog, SystemVerilog, VHDL, Assembly, LaTeX, JSON, YAML, XML, TOML and Markdown files as clean, printable PDFs. Everything runs locally.",
-  "version": "1.32.0",
+  "version": "1.32.1",
   "publisher": "toarjungarg",
   "icon": "media/icon.png",
   "private": true,
@@ -229,47 +229,123 @@
         "codepdf.viewerTheme": {
           "type": "string",
           "enum": [
+            "auto",
             "light",
             "dark"
           ],
           "enumDescriptions": [
-            "Show PDF pages light: white paper and black text, unless you change the light colours.",
-            "Show PDF pages dark, with their colours flipped so text is light on a dark page. Exported PDFs are not affected."
+            "The background behind the pages follows VS Code's theme.",
+            "Use the Light Background colour behind the pages.",
+            "Use the Dark Background colour behind the pages."
           ],
-          "default": "light",
-          "description": "Light or dark pages in the PDF viewer. Each one uses its own page and text colours, set below."
+          "default": "auto",
+          "description": "The background behind the pages in the PDF viewer. The pages themselves always look as the PDF draws them."
         },
-        "codepdf.lightPageColor": {
+        "codepdf.lightBackground": {
+          "type": "string",
+          "enum": [
+            "White",
+            "Light gray",
+            "Gray",
+            "Dark gray",
+            "Charcoal",
+            "Black",
+            "Beige",
+            "Pink",
+            "Red",
+            "Orange",
+            "Yellow",
+            "Green",
+            "Teal",
+            "Blue",
+            "Navy",
+            "Purple",
+            "Brown",
+            "Custom"
+          ],
+          "enumDescriptions": [
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "The colour picked with the colour button in the PDF viewer's toolbar (saved in Light Custom Background)."
+          ],
+          "default": "Light gray",
+          "markdownDescription": "Background behind the pages when `#codepdf.viewerTheme#` is light. Pick Custom for any colour: use the colour button in the PDF viewer's toolbar."
+        },
+        "codepdf.darkBackground": {
+          "type": "string",
+          "enum": [
+            "White",
+            "Light gray",
+            "Gray",
+            "Dark gray",
+            "Charcoal",
+            "Black",
+            "Beige",
+            "Pink",
+            "Red",
+            "Orange",
+            "Yellow",
+            "Green",
+            "Teal",
+            "Blue",
+            "Navy",
+            "Purple",
+            "Brown",
+            "Custom"
+          ],
+          "enumDescriptions": [
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "The colour picked with the colour button in the PDF viewer's toolbar (saved in Dark Custom Background)."
+          ],
+          "default": "Dark gray",
+          "markdownDescription": "Background behind the pages when `#codepdf.viewerTheme#` is dark. Pick Custom for any colour: use the colour button in the PDF viewer's toolbar."
+        },
+        "codepdf.lightCustomBackground": {
           "type": "string",
           "format": "color-hex",
           "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$",
-          "patternErrorMessage": "Use a hex colour like #d9d9d9.",
-          "default": "#ffffff",
-          "description": "Page colour in the light viewer theme, as a hex colour. White paper in the PDF shows as this colour."
-        },
-        "codepdf.lightTextColor": {
-          "type": "string",
-          "format": "color-hex",
-          "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$",
-          "patternErrorMessage": "Use a hex colour like #d9d9d9.",
-          "default": "#000000",
-          "description": "Text colour in the light viewer theme, as a hex colour. Black text in the PDF shows as this colour, and shades in between blend from one colour to the other."
-        },
-        "codepdf.darkPageColor": {
-          "type": "string",
-          "format": "color-hex",
-          "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$",
-          "patternErrorMessage": "Use a hex colour like #d9d9d9.",
-          "default": "#1a1a1a",
-          "description": "Page colour in the dark viewer theme, as a hex colour. White paper in the PDF shows as this colour."
-        },
-        "codepdf.darkTextColor": {
-          "type": "string",
-          "format": "color-hex",
-          "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$",
-          "patternErrorMessage": "Use a hex colour like #d9d9d9.",
+          "patternErrorMessage": "Use a hex colour like #d9d9d9, or pick one with the colour button in the PDF viewer.",
           "default": "#e6e6e6",
-          "description": "Text colour in the dark viewer theme, as a hex colour. Black text in the PDF shows as this colour, and shades in between blend from one colour to the other."
+          "markdownDescription": "The Custom background for light mode. The colour button in the PDF viewer's toolbar fills this in for you. Used when `#codepdf.lightBackground#` is Custom."
+        },
+        "codepdf.darkCustomBackground": {
+          "type": "string",
+          "format": "color-hex",
+          "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$",
+          "patternErrorMessage": "Use a hex colour like #d9d9d9, or pick one with the colour button in the PDF viewer.",
+          "default": "#3c3c3c",
+          "markdownDescription": "The Custom background for dark mode. The colour button in the PDF viewer's toolbar fills this in for you. Used when `#codepdf.darkBackground#` is Custom."
         }
       }
     }

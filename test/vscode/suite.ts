@@ -185,40 +185,49 @@ export async function run(): Promise<void> {
     }
   });
 
-  await test("viewer: light and dark pages follow codepdf.viewerTheme and the colour settings", async () => {
-    const names = ["viewerTheme", "lightPageColor", "lightTextColor", "darkPageColor", "darkTextColor"];
+  await test("viewer: the background behind the pages follows codepdf.viewerTheme and the colour button", async () => {
+    const names = ["viewerTheme", "lightBackground", "darkBackground", "lightCustomBackground", "darkCustomBackground"];
+    const settings = (): vscode.WorkspaceConfiguration => vscode.workspace.getConfiguration("codepdf");
     const set = async (name: string, value: string | undefined): Promise<void> => {
-      await vscode.workspace.getConfiguration("codepdf").update(name, value, vscode.ConfigurationTarget.Global);
+      await settings().update(name, value, vscode.ConfigurationTarget.Global);
     };
-    const colours = (theme: string, page: string, text: string) => (s: ViewerState) =>
-      s.theme === theme && s.pageColour === page && s.textColour === text;
+    const resetAll = async (): Promise<void> => {
+      for (const name of names) {
+        await set(name, undefined);
+      }
+    };
+    const shows = (theme: string, background: string) => (s: ViewerState) => s.theme === theme && s.background === background;
     try {
-      check(colours("light", "#ffffff", "#000000")(viewer.states.get(combined.toString())!), "pages should start white with black text");
+      check(shows("auto", "auto")(viewer.states.get(combined.toString())!), "should start on auto (VS Code's colour)");
+      await set("viewerTheme", "light");
+      await viewer.waitForState(combined, shows("light", "#e6e6e6")); // Light gray
+      await set("lightBackground", "Red");
+      await viewer.waitForState(combined, shows("light", "#a83232"));
+      // A name that isn't on the list (typed by hand in settings.json) falls back to the default.
+      await set("lightBackground", "Sparkly");
+      await viewer.waitForState(combined, shows("light", "#e6e6e6"));
       await set("viewerTheme", "dark");
-      await viewer.waitForState(combined, colours("dark", "#1a1a1a", "#e6e6e6"));
-      // Custom dark colours reach the open tab; short #rgb codes work too.
-      await set("darkPageColor", "#333");
-      await set("darkTextColor", "#ffcccc");
-      await viewer.waitForState(combined, colours("dark", "#333333", "#ffcccc"));
-      // A colour that isn't a hex code (typed by hand in settings.json) falls back to the default.
-      await set("darkPageColor", "red");
-      await viewer.waitForState(combined, colours("dark", "#1a1a1a", "#ffcccc"));
-      // A theme that isn't light or dark falls back to light.
+      await viewer.waitForState(combined, shows("dark", "#3c3c3c")); // Dark gray
+
+      // The colour button saves a Custom colour for the theme in use.
+      await viewer.sendAction(combined, { action: "pickBackground", colour: "#123456" });
+      await viewer.waitForState(combined, shows("dark", "#123456"));
+      check(settings().get("darkBackground") === "Custom", "dark background should be Custom");
+      check(settings().get("darkCustomBackground") === "#123456", "the picked colour should be saved");
+
+      // On auto, the colour button switches to the theme that matches VS Code.
+      await resetAll();
+      await viewer.waitForState(combined, shows("auto", "auto"));
+      await viewer.sendAction(combined, { action: "pickBackground", colour: "#abcdef" });
+      const picked = await viewer.waitForState(combined, (s) => s.theme !== "auto" && s.background === "#abcdef");
+      check(settings().get(`${picked.theme}Background`) === "Custom", "the matching theme should be Custom");
+
+      // A theme that isn't auto, light or dark falls back to auto.
       await set("viewerTheme", "purple");
-      await viewer.waitForState(combined, colours("light", "#ffffff", "#000000"));
-      // Light pages can have their own colours too.
-      await set("lightPageColor", "#d9d9d9");
-      await set("lightTextColor", "#b00000");
-      await viewer.waitForState(combined, colours("light", "#d9d9d9", "#b00000"));
-      for (const name of names) {
-        await set(name, undefined);
-      }
-      await viewer.waitForState(combined, colours("light", "#ffffff", "#000000"));
-      return "dark defaults, custom dark #333/#ffcccc, bad colour -> default, bad theme -> light, custom light #d9d9d9/#b00000, reset";
+      await viewer.waitForState(combined, shows("auto", "auto"));
+      return `light Light gray, Red, bad name -> default, dark Dark gray, picker #123456 saved as Custom, picker on auto -> ${picked.theme}, bad theme -> auto`;
     } finally {
-      for (const name of names) {
-        await set(name, undefined);
-      }
+      await resetAll();
     }
   });
 

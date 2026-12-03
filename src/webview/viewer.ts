@@ -17,12 +17,13 @@ type Action =
   | { action: "setScale"; value: string }
   | { action: "goToPage"; page: number }
   | { action: "find"; query: string; previous?: boolean }
-  | { action: "wheel"; deltaY: number; pinch: boolean };
+  | { action: "wheel"; deltaY: number; pinch: boolean }
+  | { action: "pickBackground"; colour: string };
 
 type ToViewer =
   | { type: "load"; data: unknown; reload: boolean }
   | { type: "error"; message: string }
-  | { type: "settings"; zoomSensitivity: unknown; theme: unknown; colours: Record<string, unknown> }
+  | ({ type: "settings"; zoomSensitivity: unknown } & Record<string, unknown>)
   | ({ type: "action" } & Action);
 
 interface ViewerState {
@@ -33,10 +34,9 @@ interface ViewerState {
   scaleValue: string;
   error?: string;
   findMatches?: { current: number; total: number };
-  theme: "light" | "dark";
-  /** The page and text colours in use, as #rrggbb. */
-  pageColour: string;
-  textColour: string;
+  theme: "auto" | "light" | "dark";
+  /** The colour behind the pages, as #rrggbb, or "auto" when it follows VS Code. */
+  background: string;
 }
 
 interface SavedState {
@@ -62,14 +62,29 @@ const ZOOM_SENSITIVITY_MIN = 0.1;
 const ZOOM_SENSITIVITY_MAX = 5;
 const IS_MAC = /Mac/i.test(navigator.userAgent);
 
-// Page colours (codepdf.viewerTheme and codepdf.light/darkPageColor,
-// codepdf.light/darkTextColor). Keep these in step with the "default" values
-// in package.json. Dark's defaults match flipping the page at 90% strength.
-const DEFAULT_COLOURS = {
-  light: { page: "#ffffff", text: "#000000" },
-  dark: { page: "#1a1a1a", text: "#e6e6e6" },
-} as const;
-const PAGE_FILTER_ID = "codepdfPageColours";
+// The background behind the pages (codepdf.viewerTheme, codepdf.lightBackground,
+// codepdf.darkBackground and their Custom colours). Keep the names, defaults
+// and order in step with the "enum" lists in package.json.
+const BACKGROUND_COLOURS: Record<string, string> = {
+  White: "#ffffff",
+  "Light gray": "#e6e6e6",
+  Gray: "#a0a0a0",
+  "Dark gray": "#3c3c3c",
+  Charcoal: "#252526",
+  Black: "#000000",
+  Beige: "#efe6d2",
+  Pink: "#f2c4ce",
+  Red: "#a83232",
+  Orange: "#d9822b",
+  Yellow: "#f0dc82",
+  Green: "#4f7942",
+  Teal: "#2f6f6f",
+  Blue: "#35608f",
+  Navy: "#1c2841",
+  Purple: "#5e4b8b",
+  Brown: "#5c4033",
+};
+const DEFAULT_BACKGROUND = { light: "Light gray", dark: "Dark gray" } as const;
 
 function element<T extends HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -98,13 +113,14 @@ const passwordBox = element<HTMLDivElement>("passwordBox");
 const passwordPrompt = element<HTMLParagraphElement>("passwordPrompt");
 const passwordInput = element<HTMLInputElement>("passwordInput");
 const passwordSubmit = element<HTMLButtonElement>("passwordSubmit");
+const backgroundPicker = element<HTMLInputElement>("backgroundPicker");
 
 /** From the codepdf.zoomSensitivity setting; the extension sends it on start and on change. */
 let zoomSensitivity = 1;
 
-let state: ViewerState = { status: "loading", pagesCount: 0, page: 1, scale: 1, scaleValue: "auto", theme: "light", pageColour: "#ffffff", textColour: "#000000" };
+let state: ViewerState = { status: "loading", pagesCount: 0, page: 1, scale: 1, scaleValue: "auto", theme: "auto", background: "auto" };
 
-/** Reads "#rgb" or "#rrggbb" as red, green and blue from 0 to 1, or undefined if it isn't one. */
+/** Reads "#rgb" or "#rrggbb" as red, green and blue from 0 to 255, or undefined if it isn't one. */
 function parseHexColour(value: unknown): [number, number, number] | undefined {
   if (typeof value !== "string") {
     return undefined;
@@ -116,67 +132,52 @@ function parseHexColour(value: unknown): [number, number, number] | undefined {
   if (!/^[0-9a-f]{6}$/i.test(hex)) {
     return undefined;
   }
-  return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
+  return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
 }
 
 function toHex(colour: [number, number, number]): string {
-  return "#" + colour.map((c) => Math.round(c * 255).toString(16).padStart(2, "0")).join("");
+  return "#" + colour.map((c) => Math.round(c).toString(16).padStart(2, "0")).join("");
 }
 
-/**
- * Shows pages in the chosen colours. A filter remaps every pixel's red, green
- * and blue on a straight line: white paper becomes the page colour, black text
- * the text colour, and everything else falls in between. Dark mode first turns
- * hues halfway round, so after the flip red still looks red. Light mode with
- * white and black uses no filter, so pages look exactly as drawn.
- */
-function applyPageColours(themeSetting: unknown, colours: Record<string, unknown>): void {
-  // Anything other than "dark" (like a typo in settings.json) means light.
-  const theme = themeSetting === "dark" ? "dark" : "light";
-  const defaults = DEFAULT_COLOURS[theme];
-  const page = parseHexColour(colours[`${theme}Page`]) ?? parseHexColour(defaults.page)!;
-  const text = parseHexColour(colours[`${theme}Text`]) ?? parseHexColour(defaults.text)!;
-  const body = document.body;
+/** Which of light or dark matches VS Code's own theme right now. */
+function vsCodeThemeKind(): "light" | "dark" {
+  const classes = document.body.classList;
+  return classes.contains("vscode-dark") || classes.contains("vscode-high-contrast") ? "dark" : "light";
+}
 
-  if (theme === "light" && toHex(page) === "#ffffff" && toHex(text) === "#000000") {
-    body.style.removeProperty("--codepdf-page-colour");
-    body.style.removeProperty("--codepdf-page-filter");
+/** The background colour showing behind the pages right now, as #rrggbb. */
+function currentBackground(): string {
+  const [r, g, b] = (getComputedStyle(container).backgroundColor.match(/\d+(\.\d+)?/g) ?? ["0", "0", "0"]).map(Number);
+  return toHex([r, g, b]);
+}
+
+/** Settings as the extension last sent them (the picker needs the theme). */
+let themeSetting: "auto" | "light" | "dark" = "auto";
+
+/**
+ * Colours the area behind the pages. Auto follows VS Code's theme (no colour
+ * set, so the stylesheet's VS Code colour shows). Light and dark use their
+ * named colour, or their Custom colour (set by the toolbar's colour button).
+ * Anything unexpected falls back to the defaults. Pages are never changed.
+ */
+function applyBackground(message: Record<string, unknown>): void {
+  themeSetting = message.theme === "light" || message.theme === "dark" ? message.theme : "auto";
+  let background = "auto";
+  if (themeSetting === "auto") {
+    document.body.style.removeProperty("--codepdf-background");
   } else {
-    // Element (not HTMLElement), since the filter is an SVG element.
-    let filter: Element | null = document.getElementById(PAGE_FILTER_ID);
-    if (!filter) {
-      const svgNs = "http://www.w3.org/2000/svg";
-      const svg = document.createElementNS(svgNs, "svg");
-      svg.setAttribute("width", "0");
-      svg.setAttribute("height", "0");
-      svg.setAttribute("aria-hidden", "true");
-      svg.style.position = "absolute";
-      filter = document.createElementNS(svgNs, "filter");
-      filter.id = PAGE_FILTER_ID;
-      // Work in normal screen colours, so the chosen hex colours come out exactly.
-      filter.setAttribute("color-interpolation-filters", "sRGB");
-      const transfer = document.createElementNS(svgNs, "feComponentTransfer");
-      for (const channel of ["R", "G", "B"]) {
-        const fn = document.createElementNS(svgNs, `feFunc${channel}`);
-        fn.setAttribute("type", "linear");
-        transfer.appendChild(fn);
-      }
-      filter.appendChild(transfer);
-      svg.appendChild(filter);
-      body.appendChild(svg);
-    }
-    // out = text + (page - text) * in, per channel: in 1 (white) gives page, in 0 (black) gives text.
-    filter.querySelectorAll("feComponentTransfer > *").forEach((fn, i) => {
-      fn.setAttribute("slope", String(page[i] - text[i]));
-      fn.setAttribute("intercept", String(text[i]));
-    });
-    body.style.setProperty("--codepdf-page-colour", toHex(page));
-    body.style.setProperty(
-      "--codepdf-page-filter",
-      (theme === "dark" ? "hue-rotate(180deg) " : "") + `url(#${PAGE_FILTER_ID})`,
-    );
+    const name = message[`${themeSetting}Background`];
+    const custom = parseHexColour(message[`${themeSetting}Custom`]);
+    background =
+      name === "Custom" && custom
+        ? toHex(custom)
+        : typeof name === "string" && Object.hasOwn(BACKGROUND_COLOURS, name)
+          ? BACKGROUND_COLOURS[name]
+          : BACKGROUND_COLOURS[DEFAULT_BACKGROUND[themeSetting]];
+    document.body.style.setProperty("--codepdf-background", background);
   }
-  report({ theme, pageColour: toHex(page), textColour: toHex(text) });
+  backgroundPicker.value = currentBackground();
+  report({ theme: themeSetting, background });
 }
 
 function report(patch: Partial<ViewerState>): void {
@@ -530,6 +531,20 @@ async function main(): Promise<void> {
   findPrev.addEventListener("click", () => runFind("again", true));
   findNext.addEventListener("click", () => runFind("again", false));
 
+  // The colour button: shows the colour live while picking, then saves it to
+  // Settings as the Custom background of the theme in use. On auto, it saves
+  // to whichever of light or dark matches VS Code now, and switches to it.
+  backgroundPicker.addEventListener("input", () => {
+    document.body.style.setProperty("--codepdf-background", backgroundPicker.value);
+  });
+  backgroundPicker.addEventListener("change", () => {
+    const colour = parseHexColour(backgroundPicker.value);
+    if (colour) {
+      const theme = themeSetting === "auto" ? vsCodeThemeKind() : themeSetting;
+      vscode.postMessage({ type: "pickBackground", theme, colour: toHex(colour) });
+    }
+  });
+
   document.addEventListener("keydown", (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
       event.preventDefault();
@@ -673,7 +688,7 @@ async function main(): Promise<void> {
           : 1;
         pendingPinchFactor = 1;
         pendingWheelSteps = 0;
-        applyPageColours(message.theme, message.colours ?? {});
+        applyBackground(message);
         break;
       }
       case "action":
@@ -696,6 +711,11 @@ async function main(): Promise<void> {
             break;
           case "wheel":
             fakeWheel(message.deltaY, message.pinch);
+            break;
+          case "pickBackground":
+            // Acts like choosing a colour with the toolbar's colour button.
+            backgroundPicker.value = message.colour;
+            backgroundPicker.dispatchEvent(new Event("change"));
             break;
         }
         break;

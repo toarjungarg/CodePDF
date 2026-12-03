@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.32.1
+- The viewer theme now only changes the background behind the pages. PDF pages always look as the PDF draws them again.
+- `codepdf.viewerTheme` is now `auto` (follows VS Code, the default), `light` or `dark`.
+- Pick each theme's background from a list of colours with `codepdf.lightBackground` and `codepdf.darkBackground`, or pick any colour with the new colour button in the viewer's toolbar.
+- Removed the page and text colour settings from 1.32.0.
+
 ## 1.32.0
 - Added the `codepdf.viewerTheme` setting to show PDF pages light or dark in the viewer. Open tabs switch right away.
 - Added page and text colour settings for each theme (`codepdf.lightPageColor`, `codepdf.lightTextColor`, `codepdf.darkPageColor`, `codepdf.darkTextColor`), so pages can be any two colours, like light grey or red and white.
