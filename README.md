@@ -20,6 +20,7 @@ Open any `.pdf` file in VS Code and it shows up in a tab.
 - Scroll through pages, or type a page number to jump to it
 - Zoom in and out, Fit Width and Fit Page
 - Pinch on a trackpad, or hold Ctrl/Cmd and scroll, to zoom toward the pointer
+- Light or dark pages, each with its own page and text colours you can pick
 - Search for text (Cmd+F on Mac, Ctrl+F elsewhere)
 - Open several PDFs at once
 - If the PDF changes on disk, the tab reloads and keeps your place
@@ -138,6 +139,11 @@ Search for "CodePDF" in VS Code's Settings.
 | `codepdf.pageNumbers` | on | on, off |
 | `codepdf.lineWrapping` | on | on, off. When off, long lines are cut at the margin and marked with an arrow. |
 | `codepdf.zoomSensitivity` | 1 | 0.1 to 5. How fast pinch and Ctrl/Cmd + scroll zoom the PDF viewer. 2 is twice as fast, 0.5 is half as fast. |
+| `codepdf.viewerTheme` | light | `light` or `dark`. Dark shows PDF pages with their colours flipped, so text is light on a dark page. Only changes the viewer, not exported PDFs. |
+| `codepdf.lightPageColor` | #ffffff | Page colour for light pages, as a hex colour. |
+| `codepdf.lightTextColor` | #000000 | Text colour for light pages. Shades in between blend from the page colour to the text colour. |
+| `codepdf.darkPageColor` | #1a1a1a | Page colour for dark pages. |
+| `codepdf.darkTextColor` | #e6e6e6 | Text colour for dark pages. |
 
 Tab width follows your editor's tab size.
 

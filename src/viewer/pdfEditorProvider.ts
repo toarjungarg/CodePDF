@@ -7,6 +7,8 @@ import { randomBytes } from "node:crypto";
 /** PDFs larger than this aren't opened, so a huge file can't freeze VS Code. */
 const MAX_PDF_BYTES = 300 * 1024 * 1024;
 const ALLOWED_LINK_SCHEMES = new Set(["http", "https", "mailto"]);
+/** Settings the open viewer tabs use; changing any of them updates every open tab. */
+const VIEWER_SETTINGS = ["zoomSensitivity", "viewerTheme", "lightPageColor", "lightTextColor", "darkPageColor", "darkTextColor"];
 
 /** What the viewer reports about itself (shown nowhere; used by tests and future features). */
 export interface ViewerState {
@@ -17,6 +19,9 @@ export interface ViewerState {
   scaleValue: string;
   error?: string;
   findMatches?: { current: number; total: number };
+  theme: "light" | "dark";
+  pageColour: string;
+  textColour: string;
 }
 
 export type ViewerAction =
@@ -113,11 +118,20 @@ export class PdfEditorProvider implements vscode.CustomReadonlyEditorProvider<Pd
       }
     };
 
-    // The viewer's own settings (only zoom sensitivity so far). Sent when the
-    // tab opens and again whenever the setting changes.
+    // The viewer's own settings (zoom sensitivity, light or dark pages, and the
+    // page and text colours for each). Sent when the tab opens and again
+    // whenever one of them changes. The viewer checks every value itself.
     const sendSettings = (): void => {
-      const zoomSensitivity = vscode.workspace.getConfiguration("codepdf").get<number>("zoomSensitivity", 1);
-      void webview.postMessage({ type: "settings", zoomSensitivity });
+      const settings = vscode.workspace.getConfiguration("codepdf");
+      const zoomSensitivity = settings.get<number>("zoomSensitivity", 1);
+      const theme = settings.get<string>("viewerTheme", "light");
+      const colours = {
+        lightPage: settings.get<string>("lightPageColor"),
+        lightText: settings.get<string>("lightTextColor"),
+        darkPage: settings.get<string>("darkPageColor"),
+        darkText: settings.get<string>("darkTextColor"),
+      };
+      void webview.postMessage({ type: "settings", zoomSensitivity, theme, colours });
     };
 
     // Reload when the file changes on disk (for example after re-exporting it).
@@ -138,7 +152,7 @@ export class PdfEditorProvider implements vscode.CustomReadonlyEditorProvider<Pd
       watcher.onDidCreate(scheduleReload),
       watcher.onDidDelete(() => void webview.postMessage({ type: "error", message: "This PDF was deleted." })),
       vscode.workspace.onDidChangeConfiguration((event) => {
-        if (event.affectsConfiguration("codepdf.zoomSensitivity")) {
+        if (VIEWER_SETTINGS.some((name) => event.affectsConfiguration(`codepdf.${name}`))) {
           sendSettings();
         }
       }),

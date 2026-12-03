@@ -121,6 +121,19 @@ select:focus,
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
 
+/* Page and text colours (codepdf.viewerTheme and the four colour settings).
+   viewer.ts sets these two values on <body>: the colour a page shows before
+   it's drawn, and the filter that remaps the drawn page onto the chosen
+   colours. Only the page picture is filtered, so find highlights keep their
+   normal colours. Without them, pages look exactly as pdf.js draws them. */
+.pdfViewer .page {
+  --page-bg-color: var(--codepdf-page-colour, rgb(255 255 255));
+}
+
+.pdfViewer .page .canvasWrapper {
+  filter: var(--codepdf-page-filter, none);
+}
+
 .message {
   position: absolute;
   top: calc(var(--toolbar-height) + 24px);

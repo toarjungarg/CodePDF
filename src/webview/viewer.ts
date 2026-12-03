@@ -22,7 +22,7 @@ type Action =
 type ToViewer =
   | { type: "load"; data: unknown; reload: boolean }
   | { type: "error"; message: string }
-  | { type: "settings"; zoomSensitivity: unknown }
+  | { type: "settings"; zoomSensitivity: unknown; theme: unknown; colours: Record<string, unknown> }
   | ({ type: "action" } & Action);
 
 interface ViewerState {
@@ -33,6 +33,10 @@ interface ViewerState {
   scaleValue: string;
   error?: string;
   findMatches?: { current: number; total: number };
+  theme: "light" | "dark";
+  /** The page and text colours in use, as #rrggbb. */
+  pageColour: string;
+  textColour: string;
 }
 
 interface SavedState {
@@ -57,6 +61,15 @@ const WHEEL_PIXELS_PER_STEP = 100;
 const ZOOM_SENSITIVITY_MIN = 0.1;
 const ZOOM_SENSITIVITY_MAX = 5;
 const IS_MAC = /Mac/i.test(navigator.userAgent);
+
+// Page colours (codepdf.viewerTheme and codepdf.light/darkPageColor,
+// codepdf.light/darkTextColor). Keep these in step with the "default" values
+// in package.json. Dark's defaults match flipping the page at 90% strength.
+const DEFAULT_COLOURS = {
+  light: { page: "#ffffff", text: "#000000" },
+  dark: { page: "#1a1a1a", text: "#e6e6e6" },
+} as const;
+const PAGE_FILTER_ID = "codepdfPageColours";
 
 function element<T extends HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -89,7 +102,82 @@ const passwordSubmit = element<HTMLButtonElement>("passwordSubmit");
 /** From the codepdf.zoomSensitivity setting; the extension sends it on start and on change. */
 let zoomSensitivity = 1;
 
-let state: ViewerState = { status: "loading", pagesCount: 0, page: 1, scale: 1, scaleValue: "auto" };
+let state: ViewerState = { status: "loading", pagesCount: 0, page: 1, scale: 1, scaleValue: "auto", theme: "light", pageColour: "#ffffff", textColour: "#000000" };
+
+/** Reads "#rgb" or "#rrggbb" as red, green and blue from 0 to 1, or undefined if it isn't one. */
+function parseHexColour(value: unknown): [number, number, number] | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  let hex = value.trim().replace(/^#/, "");
+  if (/^[0-9a-f]{3}$/i.test(hex)) {
+    hex = hex.replace(/./g, (c) => c + c);
+  }
+  if (!/^[0-9a-f]{6}$/i.test(hex)) {
+    return undefined;
+  }
+  return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
+}
+
+function toHex(colour: [number, number, number]): string {
+  return "#" + colour.map((c) => Math.round(c * 255).toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Shows pages in the chosen colours. A filter remaps every pixel's red, green
+ * and blue on a straight line: white paper becomes the page colour, black text
+ * the text colour, and everything else falls in between. Dark mode first turns
+ * hues halfway round, so after the flip red still looks red. Light mode with
+ * white and black uses no filter, so pages look exactly as drawn.
+ */
+function applyPageColours(themeSetting: unknown, colours: Record<string, unknown>): void {
+  // Anything other than "dark" (like a typo in settings.json) means light.
+  const theme = themeSetting === "dark" ? "dark" : "light";
+  const defaults = DEFAULT_COLOURS[theme];
+  const page = parseHexColour(colours[`${theme}Page`]) ?? parseHexColour(defaults.page)!;
+  const text = parseHexColour(colours[`${theme}Text`]) ?? parseHexColour(defaults.text)!;
+  const body = document.body;
+
+  if (theme === "light" && toHex(page) === "#ffffff" && toHex(text) === "#000000") {
+    body.style.removeProperty("--codepdf-page-colour");
+    body.style.removeProperty("--codepdf-page-filter");
+  } else {
+    // Element (not HTMLElement), since the filter is an SVG element.
+    let filter: Element | null = document.getElementById(PAGE_FILTER_ID);
+    if (!filter) {
+      const svgNs = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(svgNs, "svg");
+      svg.setAttribute("width", "0");
+      svg.setAttribute("height", "0");
+      svg.setAttribute("aria-hidden", "true");
+      svg.style.position = "absolute";
+      filter = document.createElementNS(svgNs, "filter");
+      filter.id = PAGE_FILTER_ID;
+      // Work in normal screen colours, so the chosen hex colours come out exactly.
+      filter.setAttribute("color-interpolation-filters", "sRGB");
+      const transfer = document.createElementNS(svgNs, "feComponentTransfer");
+      for (const channel of ["R", "G", "B"]) {
+        const fn = document.createElementNS(svgNs, `feFunc${channel}`);
+        fn.setAttribute("type", "linear");
+        transfer.appendChild(fn);
+      }
+      filter.appendChild(transfer);
+      svg.appendChild(filter);
+      body.appendChild(svg);
+    }
+    // out = text + (page - text) * in, per channel: in 1 (white) gives page, in 0 (black) gives text.
+    filter.querySelectorAll("feComponentTransfer > *").forEach((fn, i) => {
+      fn.setAttribute("slope", String(page[i] - text[i]));
+      fn.setAttribute("intercept", String(text[i]));
+    });
+    body.style.setProperty("--codepdf-page-colour", toHex(page));
+    body.style.setProperty(
+      "--codepdf-page-filter",
+      (theme === "dark" ? "hue-rotate(180deg) " : "") + `url(#${PAGE_FILTER_ID})`,
+    );
+  }
+  report({ theme, pageColour: toHex(page), textColour: toHex(text) });
+}
 
 function report(patch: Partial<ViewerState>): void {
   state = { ...state, ...patch };
@@ -585,6 +673,7 @@ async function main(): Promise<void> {
           : 1;
         pendingPinchFactor = 1;
         pendingWheelSteps = 0;
+        applyPageColours(message.theme, message.colours ?? {});
         break;
       }
       case "action":

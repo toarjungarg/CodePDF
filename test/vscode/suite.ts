@@ -185,6 +185,43 @@ export async function run(): Promise<void> {
     }
   });
 
+  await test("viewer: light and dark pages follow codepdf.viewerTheme and the colour settings", async () => {
+    const names = ["viewerTheme", "lightPageColor", "lightTextColor", "darkPageColor", "darkTextColor"];
+    const set = async (name: string, value: string | undefined): Promise<void> => {
+      await vscode.workspace.getConfiguration("codepdf").update(name, value, vscode.ConfigurationTarget.Global);
+    };
+    const colours = (theme: string, page: string, text: string) => (s: ViewerState) =>
+      s.theme === theme && s.pageColour === page && s.textColour === text;
+    try {
+      check(colours("light", "#ffffff", "#000000")(viewer.states.get(combined.toString())!), "pages should start white with black text");
+      await set("viewerTheme", "dark");
+      await viewer.waitForState(combined, colours("dark", "#1a1a1a", "#e6e6e6"));
+      // Custom dark colours reach the open tab; short #rgb codes work too.
+      await set("darkPageColor", "#333");
+      await set("darkTextColor", "#ffcccc");
+      await viewer.waitForState(combined, colours("dark", "#333333", "#ffcccc"));
+      // A colour that isn't a hex code (typed by hand in settings.json) falls back to the default.
+      await set("darkPageColor", "red");
+      await viewer.waitForState(combined, colours("dark", "#1a1a1a", "#ffcccc"));
+      // A theme that isn't light or dark falls back to light.
+      await set("viewerTheme", "purple");
+      await viewer.waitForState(combined, colours("light", "#ffffff", "#000000"));
+      // Light pages can have their own colours too.
+      await set("lightPageColor", "#d9d9d9");
+      await set("lightTextColor", "#b00000");
+      await viewer.waitForState(combined, colours("light", "#d9d9d9", "#b00000"));
+      for (const name of names) {
+        await set(name, undefined);
+      }
+      await viewer.waitForState(combined, colours("light", "#ffffff", "#000000"));
+      return "dark defaults, custom dark #333/#ffcccc, bad colour -> default, bad theme -> light, custom light #d9d9d9/#b00000, reset";
+    } finally {
+      for (const name of names) {
+        await set(name, undefined);
+      }
+    }
+  });
+
   await test("viewer: searches text in the PDF", async () => {
     await viewer.sendAction(combined, { action: "find", query: "include" });
     const found = await viewer.waitForState(combined, (s) => (s.findMatches?.total ?? 0) > 0);

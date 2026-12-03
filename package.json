@@ -2,7 +2,7 @@
   "name": "codepdf",
   "displayName": "CodePDF",
   "description": "View PDFs inside VS Code and export C, C++, Python, CSS, HTML, JavaScript, TypeScript, React, Rust, Java, C#, Go, PHP, SQL, Shell, Kotlin, Swift, Ruby, Dart, Lua, R, MATLAB, Arduino, Verilog, SystemVerilog, VHDL, Assembly, LaTeX, JSON, YAML, XML, TOML and Markdown files as clean, printable PDFs. Everything runs locally.",
-  "version": "1.31.0",
+  "version": "1.32.0",
   "publisher": "toarjungarg",
   "icon": "media/icon.png",
   "private": true,
@@ -225,6 +225,51 @@
           "minimum": 0.1,
           "maximum": 5,
           "description": "How fast the PDF viewer zooms with a trackpad pinch or Ctrl/Cmd + scroll. 1 is normal, 0.5 is half as fast, 2 is twice as fast."
+        },
+        "codepdf.viewerTheme": {
+          "type": "string",
+          "enum": [
+            "light",
+            "dark"
+          ],
+          "enumDescriptions": [
+            "Show PDF pages light: white paper and black text, unless you change the light colours.",
+            "Show PDF pages dark, with their colours flipped so text is light on a dark page. Exported PDFs are not affected."
+          ],
+          "default": "light",
+          "description": "Light or dark pages in the PDF viewer. Each one uses its own page and text colours, set below."
+        },
+        "codepdf.lightPageColor": {
+          "type": "string",
+          "format": "color-hex",
+          "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$",
+          "patternErrorMessage": "Use a hex colour like #d9d9d9.",
+          "default": "#ffffff",
+          "description": "Page colour in the light viewer theme, as a hex colour. White paper in the PDF shows as this colour."
+        },
+        "codepdf.lightTextColor": {
+          "type": "string",
+          "format": "color-hex",
+          "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$",
+          "patternErrorMessage": "Use a hex colour like #d9d9d9.",
+          "default": "#000000",
+          "description": "Text colour in the light viewer theme, as a hex colour. Black text in the PDF shows as this colour, and shades in between blend from one colour to the other."
+        },
+        "codepdf.darkPageColor": {
+          "type": "string",
+          "format": "color-hex",
+          "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$",
+          "patternErrorMessage": "Use a hex colour like #d9d9d9.",
+          "default": "#1a1a1a",
+          "description": "Page colour in the dark viewer theme, as a hex colour. White paper in the PDF shows as this colour."
+        },
+        "codepdf.darkTextColor": {
+          "type": "string",
+          "format": "color-hex",
+          "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$",
+          "patternErrorMessage": "Use a hex colour like #d9d9d9.",
+          "default": "#e6e6e6",
+          "description": "Text colour in the dark viewer theme, as a hex colour. Black text in the PDF shows as this colour, and shades in between blend from one colour to the other."
         }
       }
     }

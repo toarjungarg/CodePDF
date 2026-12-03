@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.32.0
+- Added the `codepdf.viewerTheme` setting to show PDF pages light or dark in the viewer. Open tabs switch right away.
+- Added page and text colour settings for each theme (`codepdf.lightPageColor`, `codepdf.lightTextColor`, `codepdf.darkPageColor`, `codepdf.darkTextColor`), so pages can be any two colours, like light grey or red and white.
+
 ## 1.31.0
 - Trackpad pinch zoom in the PDF viewer is now smooth and follows how far you pinch.
 - Ctrl/Cmd + scroll zoom no longer jumps on smooth-scrolling mice and trackpads.
