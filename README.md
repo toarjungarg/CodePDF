@@ -19,6 +19,7 @@ Open any `.pdf` file in VS Code and it shows up in a tab.
 
 - Scroll through pages, or type a page number to jump to it
 - Zoom in and out, Fit Width and Fit Page
+- Pinch on a trackpad, or hold Ctrl/Cmd and scroll, to zoom toward the pointer
 - Search for text (Cmd+F on Mac, Ctrl+F elsewhere)
 - Open several PDFs at once
 - If the PDF changes on disk, the tab reloads and keeps your place
@@ -122,7 +123,7 @@ Some details worth knowing:
 
 Search for "CodePDF" in VS Code's Settings.
 
-![The 10 CodePDF settings in VS Code's Settings page](images/settings.gif)
+![The CodePDF settings in VS Code's Settings page](images/settings.gif)
 
 | Setting | Default | Options |
 |---|---|---|
@@ -136,6 +137,7 @@ Search for "CodePDF" in VS Code's Settings.
 | `codepdf.footer` | on | on, off |
 | `codepdf.pageNumbers` | on | on, off |
 | `codepdf.lineWrapping` | on | on, off. When off, long lines are cut at the margin and marked with an arrow. |
+| `codepdf.zoomSensitivity` | 1 | 0.1 to 5. How fast pinch and Ctrl/Cmd + scroll zoom the PDF viewer. 2 is twice as fast, 0.5 is half as fast. |
 
 Tab width follows your editor's tab size.
 

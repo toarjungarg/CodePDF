@@ -132,6 +132,59 @@ export async function run(): Promise<void> {
     return `100% -> ${Math.round(zoomedIn.scale * 100)}% -> ${Math.round(zoomedOut.scale * 100)}%, fit page ${Math.round(fit.scale * 100)}%`;
   });
 
+  await test("viewer: pinch and wheel zoom follow codepdf.zoomSensitivity", async () => {
+    const settings = (): vscode.WorkspaceConfiguration => vscode.workspace.getConfiguration("codepdf");
+    const setSensitivity = async (value: number | undefined): Promise<void> => {
+      await settings().update("zoomSensitivity", value, vscode.ConfigurationTarget.Global);
+      await sleep(300); // let the setting reach the viewer
+    };
+    const resetTo100 = async (): Promise<void> => {
+      await viewer.sendAction(combined, { action: "setScale", value: "1" });
+      await viewer.waitForState(combined, (s) => Math.abs(s.scale - 1) < 0.001);
+    };
+    const near = (target: number) => (s: ViewerState) => Math.abs(s.scale - target) < 0.005;
+    try {
+      // Pinch zoom is proportional: 10 px at sensitivity 1 is e^0.1 = 1.105 -> 111%.
+      await setSensitivity(undefined);
+      await resetTo100();
+      await viewer.sendAction(combined, { action: "wheel", deltaY: -10, pinch: true });
+      await viewer.waitForState(combined, near(1.11));
+
+      // Tiny pinches add up instead of being lost to pdf.js's 1% rounding.
+      await resetTo100();
+      await viewer.sendAction(combined, { action: "wheel", deltaY: -0.3, pinch: true });
+      await sleep(300);
+      check(Math.abs((viewer.states.get(combined.toString())?.scale ?? 0) - 1) < 0.001, "one tiny pinch should not zoom yet");
+      await viewer.sendAction(combined, { action: "wheel", deltaY: -0.3, pinch: true });
+      await viewer.waitForState(combined, near(1.01));
+
+      // Sensitivity 2 doubles the same pinch: e^0.2 = 1.221 -> 122%.
+      await setSensitivity(2);
+      await resetTo100();
+      await viewer.sendAction(combined, { action: "wheel", deltaY: -10, pinch: true });
+      await viewer.waitForState(combined, near(1.22));
+
+      // Cmd + wheel at sensitivity 0.5: one notch is half a step, two notches are one step (110%).
+      await setSensitivity(0.5);
+      await resetTo100();
+      await viewer.sendAction(combined, { action: "wheel", deltaY: -100, pinch: false });
+      await sleep(300);
+      check(Math.abs((viewer.states.get(combined.toString())?.scale ?? 0) - 1) < 0.001, "half a step should not zoom yet");
+      await viewer.sendAction(combined, { action: "wheel", deltaY: -100, pinch: false });
+      await viewer.waitForState(combined, near(1.1));
+
+      // Out of range values are clamped (50 acts like the maximum, 5).
+      await setSensitivity(50);
+      await resetTo100();
+      await viewer.sendAction(combined, { action: "wheel", deltaY: -2, pinch: true });
+      const clamped = await viewer.waitForState(combined, near(1.11));
+      return `pinch 111%, tiny pinches add up to 101%, x2 pinch 122%, x0.5 wheel 2 notches 110%, x50 clamped to x5 (${Math.round(clamped.scale * 100)}%)`;
+    } finally {
+      await setSensitivity(undefined);
+      await resetTo100();
+    }
+  });
+
   await test("viewer: searches text in the PDF", async () => {
     await viewer.sendAction(combined, { action: "find", query: "include" });
     const found = await viewer.waitForState(combined, (s) => (s.findMatches?.total ?? 0) > 0);

@@ -24,7 +24,9 @@ export type ViewerAction =
   | { action: "zoomOut" }
   | { action: "setScale"; value: string }
   | { action: "goToPage"; page: number }
-  | { action: "find"; query: string; previous?: boolean };
+  | { action: "find"; query: string; previous?: boolean }
+  /** Fakes a Ctrl/Cmd + wheel event (a trackpad pinch when `pinch` is true). Used by tests. */
+  | { action: "wheel"; deltaY: number; pinch: boolean };
 
 type FromWebview =
   | { type: "ready" }
@@ -111,6 +113,13 @@ export class PdfEditorProvider implements vscode.CustomReadonlyEditorProvider<Pd
       }
     };
 
+    // The viewer's own settings (only zoom sensitivity so far). Sent when the
+    // tab opens and again whenever the setting changes.
+    const sendSettings = (): void => {
+      const zoomSensitivity = vscode.workspace.getConfiguration("codepdf").get<number>("zoomSensitivity", 1);
+      void webview.postMessage({ type: "settings", zoomSensitivity });
+    };
+
     // Reload when the file changes on disk (for example after re-exporting it).
     let reloadTimer: ReturnType<typeof setTimeout> | undefined;
     const scheduleReload = (): void => {
@@ -128,9 +137,15 @@ export class PdfEditorProvider implements vscode.CustomReadonlyEditorProvider<Pd
       watcher.onDidChange(scheduleReload),
       watcher.onDidCreate(scheduleReload),
       watcher.onDidDelete(() => void webview.postMessage({ type: "error", message: "This PDF was deleted." })),
+      vscode.workspace.onDidChangeConfiguration((event) => {
+        if (event.affectsConfiguration("codepdf.zoomSensitivity")) {
+          sendSettings();
+        }
+      }),
       webview.onDidReceiveMessage((message: FromWebview) => {
         switch (message.type) {
           case "ready":
+            sendSettings();
             void sendFile(false);
             break;
           case "state":

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.31.0
+- Trackpad pinch zoom in the PDF viewer is now smooth and follows how far you pinch.
+- Ctrl/Cmd + scroll zoom no longer jumps on smooth-scrolling mice and trackpads.
+- Zoom now happens toward the pointer.
+- Added the `codepdf.zoomSensitivity` setting to make zoom faster or slower.
+
 ## 1.30.1
 - Fixed exports that were very slow, or failed, on some unusual files (very long lines, or strings nested thousands of levels deep).
 

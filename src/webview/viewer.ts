@@ -16,11 +16,13 @@ type Action =
   | { action: "zoomOut" }
   | { action: "setScale"; value: string }
   | { action: "goToPage"; page: number }
-  | { action: "find"; query: string; previous?: boolean };
+  | { action: "find"; query: string; previous?: boolean }
+  | { action: "wheel"; deltaY: number; pinch: boolean };
 
 type ToViewer =
   | { type: "load"; data: unknown; reload: boolean }
   | { type: "error"; message: string }
+  | { type: "settings"; zoomSensitivity: unknown }
   | ({ type: "action" } & Action);
 
 interface ViewerState {
@@ -40,6 +42,21 @@ interface SavedState {
 
 const vscode = acquireVsCodeApi();
 const PRESET_SCALES = new Set(["auto", "page-width", "page-fit"]);
+
+// Zoom tuning (the same numbers PDF.js's own viewer uses, scaled by the
+// codepdf.zoomSensitivity setting).
+/** A pinch of this many pixels zooms by a factor of e (about 2.7x). */
+const PINCH_PIXELS_PER_E = 100;
+/** One pinch event can't move more than this, so a glitchy event can't jump the zoom. */
+const PINCH_MAX_PIXELS = 50;
+/** Off a Mac, a "pinch" event this big or bigger is really Ctrl + a mouse wheel. */
+const PINCH_MAX_PIXELS_OFF_MAC = 5;
+/** Ctrl/Cmd + scrolling this many pixels is one zoom step (pdf.js's 10%), like one mouse wheel notch. */
+const WHEEL_PIXELS_PER_STEP = 100;
+/** Limits for codepdf.zoomSensitivity. Keep in step with "minimum" and "maximum" in package.json. */
+const ZOOM_SENSITIVITY_MIN = 0.1;
+const ZOOM_SENSITIVITY_MAX = 5;
+const IS_MAC = /Mac/i.test(navigator.userAgent);
 
 function element<T extends HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -68,6 +85,9 @@ const passwordBox = element<HTMLDivElement>("passwordBox");
 const passwordPrompt = element<HTMLParagraphElement>("passwordPrompt");
 const passwordInput = element<HTMLInputElement>("passwordInput");
 const passwordSubmit = element<HTMLButtonElement>("passwordSubmit");
+
+/** From the codepdf.zoomSensitivity setting; the extension sends it on start and on change. */
+let zoomSensitivity = 1;
 
 let state: ViewerState = { status: "loading", pagesCount: 0, page: 1, scale: 1, scaleValue: "auto" };
 
@@ -430,21 +450,96 @@ async function main(): Promise<void> {
     }
   });
 
-  // Ctrl + mouse wheel (or a trackpad pinch) zooms.
+  // Ctrl/Cmd + mouse wheel (or a trackpad pinch) zooms, toward the pointer.
+  // A pinch arrives as wheel events with ctrlKey set but no Ctrl key really
+  // held, so the real Ctrl key is tracked to tell the two apart.
+  let ctrlHeld = false;
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Control") {
+      ctrlHeld = true;
+    }
+  });
+  window.addEventListener("keyup", (event) => {
+    if (event.key === "Control") {
+      ctrlHeld = false;
+    }
+  });
+  window.addEventListener("blur", () => {
+    ctrlHeld = false;
+  });
+
+  // Small movements are saved up until they add up to a visible change:
+  // pdf.js rounds zoom to 1%, and wheel zoom moves in whole 10% steps.
+  let pendingPinchFactor = 1;
+  let pendingWheelSteps = 0;
+
   container.addEventListener(
     "wheel",
     (event) => {
-      if (event.ctrlKey || event.metaKey) {
-        event.preventDefault();
-        if (event.deltaY < 0) {
-          pdfViewer.increaseScale();
-        } else {
-          pdfViewer.decreaseScale();
+      if (!event.ctrlKey && !event.metaKey) {
+        return;
+      }
+      event.preventDefault();
+      if (!pdfViewer.pagesCount) {
+        return;
+      }
+      const origin: [number, number] = [event.clientX, event.clientY];
+      const pixels = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL;
+      const pinch =
+        event.ctrlKey &&
+        !event.metaKey &&
+        !ctrlHeld &&
+        pixels &&
+        event.deltaX === 0 &&
+        (IS_MAC || Math.abs(event.deltaY) < PINCH_MAX_PIXELS_OFF_MAC);
+
+      if (pinch) {
+        const deltaY = Math.max(-PINCH_MAX_PIXELS, Math.min(PINCH_MAX_PIXELS, event.deltaY));
+        pendingPinchFactor *= Math.exp((-deltaY / PINCH_PIXELS_PER_E) * zoomSensitivity);
+        const before = pdfViewer.currentScale;
+        if (Math.round(before * pendingPinchFactor * 100) !== Math.round(before * 100)) {
+          pdfViewer.updateScale({ scaleFactor: pendingPinchFactor, origin, drawingDelay: 400 });
+          pendingPinchFactor = 1;
         }
+        return;
+      }
+
+      // A real wheel: pixel scrolls count by distance (capped at one notch per
+      // event); line and page scrolls count one notch per event.
+      const notches = pixels
+        ? Math.min(Math.abs(event.deltaY), WHEEL_PIXELS_PER_STEP) / WHEEL_PIXELS_PER_STEP
+        : event.deltaY === 0
+          ? 0
+          : 1;
+      if (pendingWheelSteps !== 0 && Math.sign(pendingWheelSteps) !== -Math.sign(event.deltaY)) {
+        pendingWheelSteps = 0; // the direction changed
+      }
+      pendingWheelSteps += -Math.sign(event.deltaY) * notches * zoomSensitivity;
+      const steps = Math.trunc(pendingWheelSteps);
+      if (steps !== 0) {
+        pendingWheelSteps -= steps;
+        pdfViewer.updateScale({ steps, origin });
       }
     },
     { passive: false },
   );
+
+  /** Fakes a zoom gesture over the middle of the page (for tests). */
+  const fakeWheel = (deltaY: number, pinch: boolean): void => {
+    const box = container.getBoundingClientRect();
+    container.dispatchEvent(
+      new WheelEvent("wheel", {
+        deltaY,
+        deltaMode: WheelEvent.DOM_DELTA_PIXEL,
+        ctrlKey: pinch,
+        metaKey: !pinch,
+        clientX: box.left + box.width / 2,
+        clientY: box.top + box.height / 2,
+        cancelable: true,
+        bubbles: true,
+      }),
+    );
+  };
 
   // Keep "Automatic", "Fit Width" and "Fit Page" correct when the tab is resized.
   new ResizeObserver(() => {
@@ -483,6 +578,15 @@ async function main(): Promise<void> {
         showMessage("CodePDF can't open this PDF.", message.message);
         report({ status: "error", error: message.message });
         break;
+      case "settings": {
+        const value = Number(message.zoomSensitivity);
+        zoomSensitivity = Number.isFinite(value)
+          ? Math.max(ZOOM_SENSITIVITY_MIN, Math.min(ZOOM_SENSITIVITY_MAX, value))
+          : 1;
+        pendingPinchFactor = 1;
+        pendingWheelSteps = 0;
+        break;
+      }
       case "action":
         switch (message.action) {
           case "zoomIn":
@@ -500,6 +604,9 @@ async function main(): Promise<void> {
           case "find":
             findInput.value = message.query;
             runFind(message.previous === undefined ? "" : "again", message.previous ?? false);
+            break;
+          case "wheel":
+            fakeWheel(message.deltaY, message.pinch);
             break;
         }
         break;
