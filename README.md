@@ -20,7 +20,7 @@ Open any `.pdf` file in VS Code and it shows up in a tab.
 - Scroll through pages, or type a page number to jump to it
 - Zoom in and out, Fit Width and Fit Page
 - Pinch on a trackpad, or hold Ctrl/Cmd and scroll, to zoom toward the pointer
-- Pick the background colour behind the pages, from a list in settings or with the colour button in the toolbar
+- Pick the background colour behind the pages in settings
 - Search for text (Cmd+F on Mac, Ctrl+F elsewhere)
 - Open several PDFs at once
 - If the PDF changes on disk, the tab reloads and keeps your place
@@ -139,11 +139,11 @@ Search for "CodePDF" in VS Code's Settings.
 | `codepdf.pageNumbers` | on | on, off |
 | `codepdf.lineWrapping` | on | on, off. When off, long lines are cut at the margin and marked with an arrow. |
 | `codepdf.zoomSensitivity` | 1 | 0.1 to 5. How fast pinch and Ctrl/Cmd + scroll zoom the PDF viewer. 2 is twice as fast, 0.5 is half as fast. |
-| `codepdf.viewerTheme` | auto | `auto`, `light` or `dark`. The background behind the pages in the PDF viewer. Auto follows VS Code's theme. The pages themselves never change. |
-| `codepdf.lightBackground` | Light gray | The background for `light`, picked from a list of colours, or Custom. |
-| `codepdf.darkBackground` | Dark gray | The background for `dark`, picked from a list of colours, or Custom. |
-| `codepdf.lightCustomBackground` | #e6e6e6 | The Custom colour for `light`. The colour button in the viewer's toolbar fills this in. |
-| `codepdf.darkCustomBackground` | #3c3c3c | The Custom colour for `dark`. The colour button in the viewer's toolbar fills this in. |
+| `codepdf.viewerTheme` | auto | `auto`, `light` or `dark`. Which background setting the PDF viewer uses behind the pages. Auto uses the light one when VS Code has a light theme and the dark one when it has a dark theme. The pages themselves never change. |
+| `codepdf.lightBackground` | VS Code | The light background: VS Code's own colour, a colour from the list, or Custom. |
+| `codepdf.darkBackground` | VS Code | The dark background: VS Code's own colour, a colour from the list, or Custom. |
+| `codepdf.lightCustomBackground` | #e6e6e6 | Optional. Your own hex colour for `light`, used when Light Background is Custom. |
+| `codepdf.darkCustomBackground` | #3c3c3c | Optional. Your own hex colour for `dark`, used when Dark Background is Custom. |
 
 Tab width follows your editor's tab size.
 

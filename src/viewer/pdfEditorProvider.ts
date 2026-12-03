@@ -27,7 +27,10 @@ export interface ViewerState {
   error?: string;
   findMatches?: { current: number; total: number };
   theme: "auto" | "light" | "dark";
+  used?: "light" | "dark";
   background: string;
+  /** The colour really showing behind the pages (read from the page's styles), as #rrggbb. */
+  shown?: string;
 }
 
 export type ViewerAction =
@@ -37,15 +40,12 @@ export type ViewerAction =
   | { action: "goToPage"; page: number }
   | { action: "find"; query: string; previous?: boolean }
   /** Fakes a Ctrl/Cmd + wheel event (a trackpad pinch when `pinch` is true). Used by tests. */
-  | { action: "wheel"; deltaY: number; pinch: boolean }
-  /** Acts like choosing a colour with the toolbar's colour button. Used by tests. */
-  | { action: "pickBackground"; colour: string };
+  | { action: "wheel"; deltaY: number; pinch: boolean };
 
 type FromWebview =
   | { type: "ready" }
   | { type: "state"; state: ViewerState }
   | { type: "openLink"; url: string }
-  | { type: "pickBackground"; theme: unknown; colour: unknown }
   | { type: "log"; level: "info" | "warn" | "error"; message: string };
 
 class PdfDocument implements vscode.CustomDocument {
@@ -179,9 +179,6 @@ export class PdfEditorProvider implements vscode.CustomReadonlyEditorProvider<Pd
           case "openLink":
             void this.openLink(message.url);
             break;
-          case "pickBackground":
-            void this.saveBackground(message.theme, message.colour);
-            break;
           case "log": {
             const line = `[viewer] ${String(message.message).slice(0, 2000)}`;
             if (message.level === "error") {
@@ -242,39 +239,6 @@ export class PdfEditorProvider implements vscode.CustomReadonlyEditorProvider<Pd
       this.stateListeners.add(listener);
       test();
     });
-  }
-
-  /**
-   * Saves a colour from the toolbar's colour button as the Custom background
-   * of one theme, and turns that theme on if the viewer was on auto. The
-   * viewer is untrusted, so only "light"/"dark" and "#rrggbb" are accepted.
-   */
-  private async saveBackground(theme: unknown, colour: unknown): Promise<void> {
-    if ((theme !== "light" && theme !== "dark") || typeof colour !== "string" || !/^#[0-9a-f]{6}$/i.test(colour)) {
-      return;
-    }
-    const settings = vscode.workspace.getConfiguration("codepdf");
-    // Write where the setting already lives (this project's settings if it set
-    // one there), otherwise to the user's own settings.
-    const save = async (name: string, value: string): Promise<void> => {
-      const where = settings.inspect(name);
-      const target =
-        where?.workspaceFolderValue !== undefined
-          ? vscode.ConfigurationTarget.WorkspaceFolder
-          : where?.workspaceValue !== undefined
-            ? vscode.ConfigurationTarget.Workspace
-            : vscode.ConfigurationTarget.Global;
-      await settings.update(name, value, target);
-    };
-    try {
-      await save(`${theme}CustomBackground`, colour.toLowerCase());
-      await save(`${theme}Background`, "Custom");
-      if (settings.get<string>("viewerTheme", "auto") !== theme) {
-        await save("viewerTheme", theme);
-      }
-    } catch (error) {
-      this.log.warn(`Couldn't save the background colour: ${error instanceof Error ? error.message : String(error)}`);
-    }
   }
 
   private async openLink(url: string): Promise<void> {
@@ -362,9 +326,6 @@ export class PdfEditorProvider implements vscode.CustomReadonlyEditorProvider<Pd
         <option id="customScale" value="custom" hidden disabled></option>
       </select>
       <button id="zoomIn" class="icon" title="Zoom in" aria-label="Zoom in">+</button>
-    </div>
-    <div class="group">
-      <input id="backgroundPicker" type="color" value="#3c3c3c" title="Background colour behind the pages" aria-label="Background colour behind the pages">
     </div>
     <div class="group search">
       <input id="findInput" type="search" placeholder="Find in PDF" aria-label="Find in PDF" title="Find in PDF (Enter: next, Shift+Enter: previous)">

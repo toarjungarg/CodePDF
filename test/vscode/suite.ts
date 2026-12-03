@@ -185,47 +185,57 @@ export async function run(): Promise<void> {
     }
   });
 
-  await test("viewer: the background behind the pages follows codepdf.viewerTheme and the colour button", async () => {
+  await test("viewer: the background behind the pages follows codepdf.viewerTheme and the background settings", async () => {
     const names = ["viewerTheme", "lightBackground", "darkBackground", "lightCustomBackground", "darkCustomBackground"];
-    const settings = (): vscode.WorkspaceConfiguration => vscode.workspace.getConfiguration("codepdf");
     const set = async (name: string, value: string | undefined): Promise<void> => {
-      await settings().update(name, value, vscode.ConfigurationTarget.Global);
+      await vscode.workspace.getConfiguration("codepdf").update(name, value, vscode.ConfigurationTarget.Global);
     };
     const resetAll = async (): Promise<void> => {
       for (const name of names) {
         await set(name, undefined);
       }
     };
-    const shows = (theme: string, background: string) => (s: ViewerState) => s.theme === theme && s.background === background;
+    // "shown" is the colour really on screen behind the pages, so this also checks the stylesheet uses it.
+    const shows = (theme: string, background: string) => (s: ViewerState) =>
+      s.theme === theme && s.background === background && (background === "auto" || s.shown === background);
     try {
-      check(shows("auto", "auto")(viewer.states.get(combined.toString())!), "should start on auto (VS Code's colour)");
+      const start = viewer.states.get(combined.toString())!;
+      check(shows("auto", "auto")(start), "should start on auto with VS Code's colour");
+      const vsCodeKind = start.used!;
+      const otherKind = vsCodeKind === "dark" ? "light" : "dark";
+
+      // On auto, the list matching VS Code's theme shows straight away; the other one doesn't.
+      await set(`${otherKind}Background`, "Red");
+      await sleep(300);
+      check(viewer.states.get(combined.toString())?.background === "auto", `${otherKind} list shouldn't show while VS Code is ${vsCodeKind}`);
+      await set(`${vsCodeKind}Background`, "Charcoal");
+      await viewer.waitForState(combined, shows("auto", "#252526"));
+
+      // Light and dark always use their own list, whatever VS Code is.
       await set("viewerTheme", "light");
-      await viewer.waitForState(combined, shows("light", "#e6e6e6")); // Light gray
-      await set("lightBackground", "Red");
-      await viewer.waitForState(combined, shows("light", "#a83232"));
-      // A name that isn't on the list (typed by hand in settings.json) falls back to the default.
-      await set("lightBackground", "Sparkly");
+      await set("lightBackground", "Light gray");
       await viewer.waitForState(combined, shows("light", "#e6e6e6"));
+      // "VS Code" keeps VS Code's own colour; a name not on the list does too.
+      await set("lightBackground", "VS Code");
+      await viewer.waitForState(combined, shows("light", "auto"));
+      await set("lightBackground", "Sparkly");
+      await sleep(300);
+      check(viewer.states.get(combined.toString())?.background === "auto", "a name not on the list should keep VS Code's colour");
+
+      // Custom uses the typed hex colour; a bad one falls back to VS Code's colour.
       await set("viewerTheme", "dark");
-      await viewer.waitForState(combined, shows("dark", "#3c3c3c")); // Dark gray
-
-      // The colour button saves a Custom colour for the theme in use.
-      await viewer.sendAction(combined, { action: "pickBackground", colour: "#123456" });
+      await set("darkBackground", "Custom");
+      await set("darkCustomBackground", "#123456");
       await viewer.waitForState(combined, shows("dark", "#123456"));
-      check(settings().get("darkBackground") === "Custom", "dark background should be Custom");
-      check(settings().get("darkCustomBackground") === "#123456", "the picked colour should be saved");
+      await set("darkCustomBackground", "blue-ish");
+      await viewer.waitForState(combined, shows("dark", "auto"));
 
-      // On auto, the colour button switches to the theme that matches VS Code.
-      await resetAll();
-      await viewer.waitForState(combined, shows("auto", "auto"));
-      await viewer.sendAction(combined, { action: "pickBackground", colour: "#abcdef" });
-      const picked = await viewer.waitForState(combined, (s) => s.theme !== "auto" && s.background === "#abcdef");
-      check(settings().get(`${picked.theme}Background`) === "Custom", "the matching theme should be Custom");
-
-      // A theme that isn't auto, light or dark falls back to auto.
+      // A theme that isn't auto, light or dark acts like auto.
       await set("viewerTheme", "purple");
-      await viewer.waitForState(combined, shows("auto", "auto"));
-      return `light Light gray, Red, bad name -> default, dark Dark gray, picker #123456 saved as Custom, picker on auto -> ${picked.theme}, bad theme -> auto`;
+      await set("darkBackground", "Navy");
+      await set("lightBackground", "Navy");
+      await viewer.waitForState(combined, shows("auto", "#1c2841"));
+      return `VS Code is ${vsCodeKind}: auto ignores the ${otherKind} list and shows ${vsCodeKind} Charcoal, light Light gray, VS Code option, bad name, Custom #123456, bad custom, bad theme -> auto`;
     } finally {
       await resetAll();
     }

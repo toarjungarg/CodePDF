@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.32.2
+- Removed the colour button from the PDF viewer's toolbar. The background is now set only in settings.
+- On auto, the viewer now uses Light Background or Dark Background to match VS Code's theme, and follows it when VS Code switches.
+- Both background lists start with a new "VS Code" option (the default), which keeps VS Code's own colour.
+
 ## 1.32.1
 - The viewer theme now only changes the background behind the pages. PDF pages always look as the PDF draws them again.
 - `codepdf.viewerTheme` is now `auto` (follows VS Code, the default), `light` or `dark`.

@@ -17,8 +17,7 @@ type Action =
   | { action: "setScale"; value: string }
   | { action: "goToPage"; page: number }
   | { action: "find"; query: string; previous?: boolean }
-  | { action: "wheel"; deltaY: number; pinch: boolean }
-  | { action: "pickBackground"; colour: string };
+  | { action: "wheel"; deltaY: number; pinch: boolean };
 
 type ToViewer =
   | { type: "load"; data: unknown; reload: boolean }
@@ -36,7 +35,11 @@ interface ViewerState {
   findMatches?: { current: number; total: number };
   theme: "auto" | "light" | "dark";
   /** The colour behind the pages, as #rrggbb, or "auto" when it follows VS Code. */
+  /** Which list is in use: light or dark (on auto, the one matching VS Code). */
+  used?: "light" | "dark";
   background: string;
+  /** The colour really showing behind the pages (read from the page's styles), as #rrggbb. */
+  shown?: string;
 }
 
 interface SavedState {
@@ -63,8 +66,8 @@ const ZOOM_SENSITIVITY_MAX = 5;
 const IS_MAC = /Mac/i.test(navigator.userAgent);
 
 // The background behind the pages (codepdf.viewerTheme, codepdf.lightBackground,
-// codepdf.darkBackground and their Custom colours). Keep the names, defaults
-// and order in step with the "enum" lists in package.json.
+// codepdf.darkBackground and their Custom colours). Keep the names and order
+// in step with the "enum" lists in package.json (which also has "VS Code" first and "Custom" last).
 const BACKGROUND_COLOURS: Record<string, string> = {
   White: "#ffffff",
   "Light gray": "#e6e6e6",
@@ -84,7 +87,8 @@ const BACKGROUND_COLOURS: Record<string, string> = {
   Purple: "#5e4b8b",
   Brown: "#5c4033",
 };
-const DEFAULT_BACKGROUND = { light: "Light gray", dark: "Dark gray" } as const;
+/** The list option that keeps VS Code's own editor colour (the default for both). */
+const VS_CODE_BACKGROUND = "VS Code";
 
 function element<T extends HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -113,7 +117,6 @@ const passwordBox = element<HTMLDivElement>("passwordBox");
 const passwordPrompt = element<HTMLParagraphElement>("passwordPrompt");
 const passwordInput = element<HTMLInputElement>("passwordInput");
 const passwordSubmit = element<HTMLButtonElement>("passwordSubmit");
-const backgroundPicker = element<HTMLInputElement>("backgroundPicker");
 
 /** From the codepdf.zoomSensitivity setting; the extension sends it on start and on change. */
 let zoomSensitivity = 1;
@@ -139,46 +142,53 @@ function toHex(colour: [number, number, number]): string {
   return "#" + colour.map((c) => Math.round(c).toString(16).padStart(2, "0")).join("");
 }
 
-/** Which of light or dark matches VS Code's own theme right now. */
-function vsCodeThemeKind(): "light" | "dark" {
-  const classes = document.body.classList;
-  return classes.contains("vscode-dark") || classes.contains("vscode-high-contrast") ? "dark" : "light";
-}
-
 /** The background colour showing behind the pages right now, as #rrggbb. */
 function currentBackground(): string {
   const [r, g, b] = (getComputedStyle(container).backgroundColor.match(/\d+(\.\d+)?/g) ?? ["0", "0", "0"]).map(Number);
   return toHex([r, g, b]);
 }
 
-/** Settings as the extension last sent them (the picker needs the theme). */
-let themeSetting: "auto" | "light" | "dark" = "auto";
+/** Whether VS Code itself is light or dark right now (VS Code puts a class on <body>). */
+function vsCodeThemeKind(): "light" | "dark" {
+  const classes = document.body.classList;
+  return classes.contains("vscode-dark") || classes.contains("vscode-high-contrast") ? "dark" : "light";
+}
+
+/** The last settings the extension sent, so a VS Code theme change can reapply them. */
+let backgroundSettings: Record<string, unknown> = {};
 
 /**
- * Colours the area behind the pages. Auto follows VS Code's theme (no colour
- * set, so the stylesheet's VS Code colour shows). Light and dark use their
- * named colour, or their Custom colour (set by the toolbar's colour button).
- * Anything unexpected falls back to the defaults. Pages are never changed.
+ * Colours the area behind the pages (pages themselves never change).
+ * Viewer Theme picks which list is used: light or dark, or on auto whichever
+ * matches VS Code's own theme. That list's choice is a named colour, Custom
+ * (its hex colour), or "VS Code" (no colour set, so the stylesheet's VS Code
+ * colour shows). Anything unexpected falls back to VS Code's colour.
  */
 function applyBackground(message: Record<string, unknown>): void {
-  themeSetting = message.theme === "light" || message.theme === "dark" ? message.theme : "auto";
+  backgroundSettings = message;
+  const themeSetting = message.theme === "light" || message.theme === "dark" ? message.theme : "auto";
+  const used = themeSetting === "auto" ? vsCodeThemeKind() : themeSetting;
+  const name = message[`${used}Background`];
+  const custom = parseHexColour(message[`${used}Custom`]);
   let background = "auto";
-  if (themeSetting === "auto") {
+  if (name === "Custom" && custom) {
+    background = toHex(custom);
+  } else if (typeof name === "string" && name !== VS_CODE_BACKGROUND && Object.hasOwn(BACKGROUND_COLOURS, name)) {
+    background = BACKGROUND_COLOURS[name];
+  }
+  if (background === "auto") {
     document.body.style.removeProperty("--codepdf-background");
   } else {
-    const name = message[`${themeSetting}Background`];
-    const custom = parseHexColour(message[`${themeSetting}Custom`]);
-    background =
-      name === "Custom" && custom
-        ? toHex(custom)
-        : typeof name === "string" && Object.hasOwn(BACKGROUND_COLOURS, name)
-          ? BACKGROUND_COLOURS[name]
-          : BACKGROUND_COLOURS[DEFAULT_BACKGROUND[themeSetting]];
     document.body.style.setProperty("--codepdf-background", background);
   }
-  backgroundPicker.value = currentBackground();
-  report({ theme: themeSetting, background });
+  report({ theme: themeSetting, used, background, shown: currentBackground() });
 }
+
+// When VS Code switches between a light and dark theme, auto follows it.
+new MutationObserver(() => applyBackground(backgroundSettings)).observe(document.body, {
+  attributes: true,
+  attributeFilter: ["class"],
+});
 
 function report(patch: Partial<ViewerState>): void {
   state = { ...state, ...patch };
@@ -531,20 +541,6 @@ async function main(): Promise<void> {
   findPrev.addEventListener("click", () => runFind("again", true));
   findNext.addEventListener("click", () => runFind("again", false));
 
-  // The colour button: shows the colour live while picking, then saves it to
-  // Settings as the Custom background of the theme in use. On auto, it saves
-  // to whichever of light or dark matches VS Code now, and switches to it.
-  backgroundPicker.addEventListener("input", () => {
-    document.body.style.setProperty("--codepdf-background", backgroundPicker.value);
-  });
-  backgroundPicker.addEventListener("change", () => {
-    const colour = parseHexColour(backgroundPicker.value);
-    if (colour) {
-      const theme = themeSetting === "auto" ? vsCodeThemeKind() : themeSetting;
-      vscode.postMessage({ type: "pickBackground", theme, colour: toHex(colour) });
-    }
-  });
-
   document.addEventListener("keydown", (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
       event.preventDefault();
@@ -711,11 +707,6 @@ async function main(): Promise<void> {
             break;
           case "wheel":
             fakeWheel(message.deltaY, message.pinch);
-            break;
-          case "pickBackground":
-            // Acts like choosing a colour with the toolbar's colour button.
-            backgroundPicker.value = message.colour;
-            backgroundPicker.dispatchEvent(new Event("change"));
             break;
         }
         break;

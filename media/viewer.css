@@ -99,22 +99,6 @@ select {
   width: 180px;
 }
 
-/* The colour button: a small square showing the current background. */
-#backgroundPicker {
-  width: 24px;
-  padding: 2px;
-  cursor: pointer;
-}
-
-#backgroundPicker::-webkit-color-swatch-wrapper {
-  padding: 0;
-}
-
-#backgroundPicker::-webkit-color-swatch {
-  border: none;
-  border-radius: 2px;
-}
-
 button:focus-visible,
 input:focus,
 select:focus,
